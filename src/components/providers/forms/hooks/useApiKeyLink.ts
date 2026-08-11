@@ -87,7 +87,9 @@ export function useApiKeyLink({
       appId === "gemini" ||
       appId === "opencode" ||
       appId === "openclaw" ||
-      appId === "hermes"
+      appId === "hermes" ||
+      appId === "kimi-desktop" ||
+      appId === "kimi-cli"
         ? shouldShowApiKeyLink
         : false,
     websiteUrl: getWebsiteUrl,

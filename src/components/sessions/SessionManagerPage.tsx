@@ -88,7 +88,9 @@ type ProviderFilter =
   | "opencode"
   | "openclaw"
   | "gemini"
-  | "hermes";
+  | "hermes"
+  | "kimi-desktop"
+  | "kimi-cli";
 
 type SessionListViewMode = "flat" | "grouped";
 

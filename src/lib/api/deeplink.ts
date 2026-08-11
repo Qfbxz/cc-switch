@@ -14,7 +14,9 @@ export interface DeepLinkImportRequest {
     | "grokbuild"
     | "opencode"
     | "openclaw"
-    | "hermes";
+    | "hermes"
+    | "kimi-desktop"
+    | "kimi-cli";
   name?: string;
   enabled?: boolean;
 

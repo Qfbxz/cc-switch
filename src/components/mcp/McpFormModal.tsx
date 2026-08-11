@@ -69,6 +69,8 @@ const McpFormModal: React.FC<McpFormModalProps> = ({
     opencode: boolean;
     openclaw: boolean;
     hermes: boolean;
+    "kimi-desktop"?: boolean;
+    "kimi-cli"?: boolean;
   }>(() => {
     if (initialData?.apps) {
       return {
@@ -84,6 +86,8 @@ const McpFormModal: React.FC<McpFormModalProps> = ({
       opencode: defaultEnabledApps.includes("opencode"),
       openclaw: defaultEnabledApps.includes("openclaw"),
       hermes: defaultEnabledApps.includes("hermes"),
+      "kimi-desktop": defaultEnabledApps.includes("kimi-desktop"),
+      "kimi-cli": defaultEnabledApps.includes("kimi-cli"),
     };
   });
 
@@ -624,6 +628,37 @@ const McpFormModal: React.FC<McpFormModalProps> = ({
                   >
                     {t("mcp.unifiedPanel.apps.hermes")}
                   </label>
+
+                <div className="flex items-center gap-2">
+                  <Checkbox
+                    id="enable-kimi-desktop"
+                    checked={enabledApps["kimi-desktop"]}
+                    onCheckedChange={(checked: boolean) =>
+                      setEnabledApps({ ...enabledApps, "kimi-desktop": checked })
+                    }
+                  />
+                  <label
+                    htmlFor="enable-kimi-desktop"
+                    className="text-sm text-foreground cursor-pointer select-none"
+                  >
+                    {t("mcp.unifiedPanel.apps.kimi-desktop")}
+                  </label>
+                </div>
+                <div className="flex items-center gap-2">
+                  <Checkbox
+                    id="enable-kimi-cli"
+                    checked={enabledApps["kimi-cli"]}
+                    onCheckedChange={(checked: boolean) =>
+                      setEnabledApps({ ...enabledApps, "kimi-cli": checked })
+                    }
+                  />
+                  <label
+                    htmlFor="enable-kimi-cli"
+                    className="text-sm text-foreground cursor-pointer select-none"
+                  >
+                    {t("mcp.unifiedPanel.apps.kimi-cli")}
+                  </label>
+                </div>
                 </div>
               </div>
             </div>

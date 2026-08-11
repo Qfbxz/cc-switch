@@ -114,6 +114,8 @@ export function useSettings(): UseSettingsResult {
       opencode: sanitizeDir(data?.opencodeConfigDir),
       openclaw: sanitizeDir(data?.openclawConfigDir),
       hermes: sanitizeDir(data?.hermesConfigDir),
+      "kimi-desktop": sanitizeDir(data?.kimiDesktopConfigDir),
+      "kimi-cli": sanitizeDir(data?.kimiCliConfigDir),
     });
     setRequiresRestart(false);
   }, [
