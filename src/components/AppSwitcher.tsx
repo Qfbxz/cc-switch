@@ -33,6 +33,8 @@ const ALL_APPS: AppId[] = [
   "opencode",
   "openclaw",
   "hermes",
+  "kimi-desktop",
+  "kimi-cli",
 ];
 const STORAGE_KEY = "cc-switch-last-app";
 
