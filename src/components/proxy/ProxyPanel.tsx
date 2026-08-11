@@ -275,7 +275,7 @@ export function ProxyPanel({
                   })}
                 </p>
                 <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
-                  {(["claude", "codex", "gemini", "grokbuild"] as const).map(
+                  {(["claude", "codex", "gemini", "grokbuild", "opencode", "openclaw", "hermes", "kimi-desktop", "kimi-cli"] as const).map(
                     (appType) => {
                       const isEnabled =
                         takeoverStatus?.[

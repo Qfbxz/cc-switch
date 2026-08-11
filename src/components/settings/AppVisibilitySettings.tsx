@@ -30,8 +30,8 @@ const APP_CONFIG: Array<{
   { id: "opencode", icon: "opencode", nameKey: "apps.opencode" },
   { id: "openclaw", icon: "openclaw", nameKey: "apps.openclaw" },
   { id: "hermes", icon: "hermes", nameKey: "apps.hermes" },
-  { id: "kimi-desktop", icon: "kimi", nameKey: "apps.kimiDesktop" },
-  { id: "kimi-cli", icon: "kimi", nameKey: "apps.kimiCli" },
+  { id: "kimi-desktop", icon: "kimi-desktop", nameKey: "apps.kimiDesktop" },
+  { id: "kimi-cli", icon: "kimi-cli", nameKey: "apps.kimiCli" },
 ];
 
 export function AppVisibilitySettings({
