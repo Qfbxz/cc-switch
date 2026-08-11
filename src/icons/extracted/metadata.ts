@@ -492,13 +492,7 @@ export const iconMetadata: Record<string, IconMetadata> = {
     keywords: ["hermes", "agent", "nous", "nousresearch"],
     defaultColor: "#000000",
   },
-  kimi: {
-    name: "kimi",
-    displayName: "Kimi",
-    category: "ai-provider",
-    keywords: ["kimi", "moonshot", "kimi-code", "kimi-desktop"],
-    defaultColor: "#1A1A1A",
-  },
+
   packycode: {
     name: "packycode",
     displayName: "PackyCode",
