@@ -94,6 +94,8 @@ pub fn import_from_claude(config: &mut MultiAppConfig) -> Result<usize, AppError
                         grokbuild: false,
                         opencode: false,
                         hermes: false,
+                    kimi_desktop: false,
+                    kimi_cli: false,
                     },
                     description: None,
                     homepage: None,

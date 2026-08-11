@@ -50,6 +50,8 @@ export interface ProxyTakeoverStatus {
   opencode: boolean;
   openclaw: boolean;
   hermes: boolean;
+  "kimi-desktop"?: boolean;
+  "kimi-cli"?: boolean;
 }
 
 export interface ProviderHealth {

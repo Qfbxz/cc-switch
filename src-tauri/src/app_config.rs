@@ -19,6 +19,10 @@ pub struct McpApps {
     pub opencode: bool,
     #[serde(default)]
     pub hermes: bool,
+    #[serde(default)]
+    pub kimi_desktop: bool,
+    #[serde(default)]
+    pub kimi_cli: bool,
 }
 
 impl McpApps {
@@ -32,6 +36,8 @@ impl McpApps {
             AppType::OpenCode => self.opencode,
             AppType::OpenClaw => false, // OpenClaw doesn't support MCP
             AppType::Hermes => self.hermes,
+            AppType::KimiDesktop => self.kimi_desktop,
+            AppType::KimiCli => self.kimi_cli,
             AppType::ClaudeDesktop => false,
         }
     }
@@ -46,6 +52,8 @@ impl McpApps {
             AppType::OpenCode => self.opencode = enabled,
             AppType::OpenClaw => {} // OpenClaw doesn't support MCP, ignore
             AppType::Hermes => self.hermes = enabled,
+            AppType::KimiDesktop => self.kimi_desktop = enabled,
+            AppType::KimiCli => self.kimi_cli = enabled,
             AppType::ClaudeDesktop => {} // Claude Desktop 3P provider config doesn't support MCP here
         }
     }
@@ -71,6 +79,12 @@ impl McpApps {
         if self.hermes {
             apps.push(AppType::Hermes);
         }
+        if self.kimi_desktop {
+            apps.push(AppType::KimiDesktop);
+        }
+        if self.kimi_cli {
+            apps.push(AppType::KimiCli);
+        }
         apps
     }
 
@@ -82,6 +96,8 @@ impl McpApps {
             && !self.grokbuild
             && !self.opencode
             && !self.hermes
+            && !self.kimi_desktop
+            && !self.kimi_cli
     }
 }
 
@@ -100,6 +116,10 @@ pub struct SkillApps {
     pub opencode: bool,
     #[serde(default)]
     pub hermes: bool,
+    #[serde(default)]
+    pub kimi_desktop: bool,
+    #[serde(default)]
+    pub kimi_cli: bool,
 }
 
 impl SkillApps {
@@ -112,7 +132,9 @@ impl SkillApps {
             AppType::GrokBuild => self.grokbuild,
             AppType::OpenCode => self.opencode,
             AppType::Hermes => self.hermes,
-            AppType::OpenClaw => false, // OpenClaw doesn't support Skills
+            AppType::KimiDesktop => self.kimi_desktop,
+            AppType::KimiCli => self.kimi_cli,
+            AppType::OpenClaw => false,
             AppType::ClaudeDesktop => false,
         }
     }
@@ -126,7 +148,9 @@ impl SkillApps {
             AppType::GrokBuild => self.grokbuild = enabled,
             AppType::OpenCode => self.opencode = enabled,
             AppType::Hermes => self.hermes = enabled,
-            AppType::OpenClaw => {} // OpenClaw doesn't support Skills, ignore
+            AppType::KimiDesktop => self.kimi_desktop = enabled,
+            AppType::KimiCli => self.kimi_cli = enabled,
+            AppType::OpenClaw => {}
             AppType::ClaudeDesktop => {} // Claude Desktop 3P profiles don't use CC Switch skill sync
         }
     }
@@ -152,6 +176,12 @@ impl SkillApps {
         if self.hermes {
             apps.push(AppType::Hermes);
         }
+        if self.kimi_desktop {
+            apps.push(AppType::KimiDesktop);
+        }
+        if self.kimi_cli {
+            apps.push(AppType::KimiCli);
+        }
         apps
     }
 
@@ -163,6 +193,8 @@ impl SkillApps {
             && !self.grokbuild
             && !self.opencode
             && !self.hermes
+            && !self.kimi_desktop
+            && !self.kimi_cli
     }
 
     /// 仅启用指定应用（其他应用设为禁用）
@@ -306,6 +338,10 @@ pub struct McpRoot {
     /// Hermes MCP 配置（实际使用 config.yaml）
     #[serde(default, skip_serializing_if = "McpConfig::is_empty")]
     pub hermes: McpConfig,
+    #[serde(default, skip_serializing_if = "McpConfig::is_empty")]
+    pub kimi_desktop: McpConfig,
+    #[serde(default, skip_serializing_if = "McpConfig::is_empty")]
+    pub kimi_cli: McpConfig,
 }
 
 impl Default for McpRoot {
@@ -322,6 +358,8 @@ impl Default for McpRoot {
             opencode: McpConfig::default(),
             openclaw: McpConfig::default(),
             hermes: McpConfig::default(),
+            kimi_desktop: McpConfig::default(),
+            kimi_cli: McpConfig::default(),
         }
     }
 }
@@ -357,6 +395,10 @@ pub struct PromptRoot {
     pub openclaw: PromptConfig,
     #[serde(default)]
     pub hermes: PromptConfig,
+    #[serde(default)]
+    pub kimi_desktop: PromptConfig,
+    #[serde(default)]
+    pub kimi_cli: PromptConfig,
 }
 
 use crate::config::{copy_file, get_app_config_dir, get_app_config_path, write_json_file};
@@ -381,6 +423,10 @@ pub enum AppType {
     OpenCode,
     OpenClaw,
     Hermes,
+    #[serde(rename = "kimi-desktop", alias = "kimi_desktop", alias = "kimiDesktop")]
+    KimiDesktop,
+    #[serde(rename = "kimi-cli", alias = "kimi_cli", alias = "kimiCli")]
+    KimiCli,
 }
 
 impl AppType {
@@ -394,17 +440,20 @@ impl AppType {
             AppType::OpenCode => "opencode",
             AppType::OpenClaw => "openclaw",
             AppType::Hermes => "hermes",
+            AppType::KimiDesktop => "kimi-desktop",
+            AppType::KimiCli => "kimi-cli",
         }
     }
 
     /// Check if this app uses additive mode
     ///
     /// - Switch mode (false): Only the current provider is written to live config (Claude, Codex, Gemini)
-    /// - Additive mode (true): All providers are written to live config (OpenCode, OpenClaw, Hermes)
+    /// - Additive mode (true): All providers are written to live config (OpenCode, OpenClaw, Hermes, Kimi)
     pub fn is_additive_mode(&self) -> bool {
         matches!(
             self,
             AppType::OpenCode | AppType::OpenClaw | AppType::Hermes
+                | AppType::KimiDesktop | AppType::KimiCli
         )
     }
 
@@ -419,6 +468,8 @@ impl AppType {
             AppType::OpenCode,
             AppType::OpenClaw,
             AppType::Hermes,
+            AppType::KimiDesktop,
+            AppType::KimiCli,
         ]
         .into_iter()
     }
@@ -438,10 +489,12 @@ impl FromStr for AppType {
             "opencode" => Ok(AppType::OpenCode),
             "openclaw" => Ok(AppType::OpenClaw),
             "hermes" => Ok(AppType::Hermes),
+            "kimi-desktop" | "kimi_desktop" | "kimidesktop" => Ok(AppType::KimiDesktop),
+            "kimi-cli" | "kimi_cli" | "kimicli" | "kimi-code" | "kimi_code" => Ok(AppType::KimiCli),
             other => Err(AppError::localized(
                 "unsupported_app",
-                format!("不支持的应用标识: '{other}'。可选值: claude, claude-desktop, codex, gemini, grokbuild, opencode, openclaw, hermes。"),
-                format!("Unsupported app id: '{other}'. Allowed: claude, claude-desktop, codex, gemini, grokbuild, opencode, openclaw, hermes."),
+                format!("不支持的应用标识: '{other}'。可选值: claude, claude-desktop, codex, gemini, grokbuild, opencode, openclaw, hermes, kimi-desktop, kimi-cli。"),
+                format!("Unsupported app id: '{other}'. Allowed: claude, claude-desktop, codex, gemini, grokbuild, opencode, openclaw, hermes, kimi-desktop, kimi-cli."),
             )),
         }
     }
@@ -467,6 +520,10 @@ pub struct CommonConfigSnippets {
 
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hermes: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kimi_desktop: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kimi_cli: Option<String>,
 }
 
 impl CommonConfigSnippets {
@@ -481,6 +538,8 @@ impl CommonConfigSnippets {
             AppType::OpenCode => self.opencode.as_ref(),
             AppType::OpenClaw => self.openclaw.as_ref(),
             AppType::Hermes => self.hermes.as_ref(),
+            AppType::KimiDesktop => self.kimi_desktop.as_ref(),
+            AppType::KimiCli => self.kimi_cli.as_ref(),
         }
     }
 
@@ -495,6 +554,8 @@ impl CommonConfigSnippets {
             AppType::OpenCode => self.opencode = snippet,
             AppType::OpenClaw => self.openclaw = snippet,
             AppType::Hermes => self.hermes = snippet,
+            AppType::KimiDesktop => self.kimi_desktop = snippet,
+            AppType::KimiCli => self.kimi_cli = snippet,
         }
     }
 }
@@ -702,6 +763,8 @@ impl MultiAppConfig {
             AppType::OpenCode => &self.mcp.opencode,
             AppType::OpenClaw => &self.mcp.openclaw,
             AppType::Hermes => &self.mcp.hermes,
+            AppType::KimiDesktop => &self.mcp.kimi_desktop,
+            AppType::KimiCli => &self.mcp.kimi_cli,
         }
     }
 
@@ -716,6 +779,8 @@ impl MultiAppConfig {
             AppType::OpenCode => &mut self.mcp.opencode,
             AppType::OpenClaw => &mut self.mcp.openclaw,
             AppType::Hermes => &mut self.mcp.hermes,
+            AppType::KimiDesktop => &mut self.mcp.kimi_desktop,
+            AppType::KimiCli => &mut self.mcp.kimi_cli,
         }
     }
 
@@ -846,6 +911,8 @@ impl MultiAppConfig {
             AppType::OpenCode => &mut config.prompts.opencode.prompts,
             AppType::OpenClaw => &mut config.prompts.openclaw.prompts,
             AppType::Hermes => &mut config.prompts.hermes.prompts,
+            AppType::KimiDesktop => &mut config.prompts.kimi_desktop.prompts,
+            AppType::KimiCli => &mut config.prompts.kimi_cli.prompts,
         };
 
         prompts.insert(id, prompt);
@@ -888,7 +955,8 @@ impl MultiAppConfig {
                 AppType::GrokBuild => continue,
                 AppType::OpenCode => &self.mcp.opencode.servers,
                 AppType::OpenClaw => continue, // OpenClaw MCP is still in development, skip
-                AppType::Hermes => continue,   // Hermes didn't exist in v3.6.x, skip
+                AppType::Hermes => continue,
+            AppType::KimiDesktop | AppType::KimiCli => continue,
             };
 
             for (id, entry) in old_servers {
@@ -1019,6 +1087,46 @@ mod tests {
             AppType::ClaudeDesktop
         );
         assert_eq!(AppType::ClaudeDesktop.as_str(), "claude-desktop");
+    }
+
+    #[test]
+    fn app_type_parses_kimi_variants() {
+        // KimiDesktop 别名
+        assert_eq!(
+            "kimi-desktop".parse::<AppType>().unwrap(),
+            AppType::KimiDesktop
+        );
+        assert_eq!(
+            "kimi_desktop".parse::<AppType>().unwrap(),
+            AppType::KimiDesktop
+        );
+        assert_eq!(
+            "kimidesktop".parse::<AppType>().unwrap(),
+            AppType::KimiDesktop
+        );
+        assert_eq!(AppType::KimiDesktop.as_str(), "kimi-desktop");
+
+        // KimiCli 别名
+        assert_eq!("kimi-cli".parse::<AppType>().unwrap(), AppType::KimiCli);
+        assert_eq!("kimi_cli".parse::<AppType>().unwrap(), AppType::KimiCli);
+        assert_eq!("kimicli".parse::<AppType>().unwrap(), AppType::KimiCli);
+        assert_eq!("kimi-code".parse::<AppType>().unwrap(), AppType::KimiCli);
+        assert_eq!("kimi_code".parse::<AppType>().unwrap(), AppType::KimiCli);
+        assert_eq!(AppType::KimiCli.as_str(), "kimi-cli");
+    }
+
+    #[test]
+    fn app_type_kimi_is_additive_mode() {
+        // Kimi CLI 和桌面版都是 additive 模式（所有 provider 写入 config，如 OpenCode）
+        assert!(AppType::KimiCli.is_additive_mode());
+        assert!(AppType::KimiDesktop.is_additive_mode());
+    }
+
+    #[test]
+    fn app_type_all_includes_kimi() {
+        let all: Vec<AppType> = AppType::all().collect();
+        assert!(all.contains(&AppType::KimiDesktop));
+        assert!(all.contains(&AppType::KimiCli));
     }
 
     struct TempHome {

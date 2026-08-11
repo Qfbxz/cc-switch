@@ -7,4 +7,6 @@ export type AppId =
   | "grokbuild"
   | "opencode"
   | "openclaw"
-  | "hermes";
+  | "hermes"
+  | "kimi-desktop"
+  | "kimi-cli";

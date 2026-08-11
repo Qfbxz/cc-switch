@@ -560,6 +560,7 @@ impl SkillService {
                     return Ok(custom.join("skills"));
                 }
             }
+            AppType::KimiDesktop | AppType::KimiCli => {}
             AppType::Hermes => {
                 if let Some(custom) = crate::settings::get_hermes_override_dir() {
                     return Ok(custom.join("skills"));
@@ -581,6 +582,7 @@ impl SkillService {
             AppType::OpenCode => home.join(".config").join("opencode").join("skills"),
             AppType::OpenClaw => home.join(".openclaw").join("skills"),
             AppType::Hermes => crate::hermes_config::get_hermes_dir().join("skills"),
+            AppType::KimiDesktop | AppType::KimiCli => crate::kimi_config::get_kimi_dir(app).join("skills"),
         })
     }
 

@@ -45,6 +45,8 @@ const APP_ICON_NAME: Record<AppId, string> = {
   opencode: "opencode",
   openclaw: "openclaw",
   hermes: "hermes",
+  "kimi-desktop": "kimi",
+  "kimi-cli": "kimi",
 };
 
 const APP_DISPLAY_NAME: Record<AppId, string> = {
@@ -56,6 +58,8 @@ const APP_DISPLAY_NAME: Record<AppId, string> = {
   opencode: "OpenCode",
   openclaw: "OpenClaw",
   hermes: "Hermes",
+  "kimi-desktop": "Kimi 桌面版",
+  "kimi-cli": "Kimi CLI",
 };
 
 /** 应用图标 + 角标（Claude Code / Desktop 用角标区分终端与桌面） */

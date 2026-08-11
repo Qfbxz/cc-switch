@@ -135,6 +135,22 @@ pub async fn get_config_status(
 
             Ok(ConfigStatus { exists, path })
         }
+        AppType::KimiDesktop => {
+            let config_path = crate::kimi_config::get_kimi_desktop_config_path();
+            let exists = config_path.exists();
+            let path = crate::kimi_config::get_kimi_desktop_dir()
+                .to_string_lossy()
+                .to_string();
+            Ok(ConfigStatus { exists, path })
+        }
+        AppType::KimiCli => {
+            let config_path = crate::kimi_config::get_kimi_cli_config_path();
+            let exists = config_path.exists();
+            let path = crate::kimi_config::get_kimi_cli_dir()
+                .to_string_lossy()
+                .to_string();
+            Ok(ConfigStatus { exists, path })
+        }
     }
 }
 
@@ -156,6 +172,8 @@ pub async fn get_config_dir(app: String) -> Result<String, String> {
         AppType::OpenCode => crate::opencode_config::get_opencode_dir(),
         AppType::OpenClaw => crate::openclaw_config::get_openclaw_dir(),
         AppType::Hermes => crate::hermes_config::get_hermes_dir(),
+        AppType::KimiDesktop => crate::kimi_config::get_kimi_desktop_dir(),
+        AppType::KimiCli => crate::kimi_config::get_kimi_cli_dir(),
     };
 
     Ok(dir.to_string_lossy().to_string())
@@ -174,6 +192,8 @@ pub async fn open_config_folder(handle: AppHandle, app: String) -> Result<bool, 
         AppType::OpenCode => crate::opencode_config::get_opencode_dir(),
         AppType::OpenClaw => crate::openclaw_config::get_openclaw_dir(),
         AppType::Hermes => crate::hermes_config::get_hermes_dir(),
+        AppType::KimiDesktop => crate::kimi_config::get_kimi_desktop_dir(),
+        AppType::KimiCli => crate::kimi_config::get_kimi_cli_dir(),
     };
 
     if !config_dir.exists() {

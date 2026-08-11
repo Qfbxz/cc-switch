@@ -378,6 +378,8 @@ command = "say"
                 grokbuild: false,
                 opencode: false,
                 hermes: false,
+            kimi_desktop: false,
+            kimi_cli: false,
             },
             description: None,
             homepage: None,

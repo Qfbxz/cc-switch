@@ -22,6 +22,8 @@ export interface SkillApps {
   opencode: boolean;
   openclaw: boolean;
   hermes: boolean;
+  "kimi-desktop"?: boolean;
+  "kimi-cli"?: boolean;
 }
 
 /** 已安装的 Skill（v3.10.0+ 统一结构） */

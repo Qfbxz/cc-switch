@@ -24,6 +24,8 @@ export const APP_IDS: AppId[] = [
   "opencode",
   "openclaw",
   "hermes",
+  "kimi-desktop",
+  "kimi-cli",
 ];
 
 /** App IDs shown in Skills panels (excludes OpenClaw — it doesn't support Skills) */
@@ -34,6 +36,8 @@ export const SKILLS_APP_IDS: AppId[] = [
   "grokbuild",
   "opencode",
   "hermes",
+  "kimi-desktop",
+  "kimi-cli",
 ];
 
 /** App IDs shown in MCP panels (excludes OpenClaw) */
@@ -124,5 +128,17 @@ export const APP_ICON_MAP: Record<AppId, AppConfig> = {
       "bg-violet-500/10 ring-1 ring-violet-500/20 hover:bg-violet-500/20 text-violet-600 dark:text-violet-400",
     badgeClass:
       "bg-violet-500/10 text-violet-700 dark:text-violet-300 hover:bg-violet-500/20 border-0 gap-1.5",
+  },
+  "kimi-desktop": {
+    label: "Kimi 桌面版",
+    icon: (<ProviderIcon icon="kimi" name="Kimi Desktop" size={14} showFallback={false} />),
+    activeClass: "bg-teal-500/10 ring-1 ring-teal-500/20 hover:bg-teal-500/20 text-teal-600 dark:text-teal-400",
+    badgeClass: "bg-teal-500/10 text-teal-700 dark:text-teal-300 hover:bg-teal-500/20 border-0 gap-1.5",
+  },
+  "kimi-cli": {
+    label: "Kimi CLI",
+    icon: (<ProviderIcon icon="kimi" name="Kimi CLI" size={14} showFallback={false} />),
+    activeClass: "bg-emerald-500/10 ring-1 ring-emerald-500/20 hover:bg-emerald-500/20 text-emerald-600 dark:text-emerald-400",
+    badgeClass: "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/20 border-0 gap-1.5",
   },
 };

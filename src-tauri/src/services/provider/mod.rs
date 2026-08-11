@@ -3488,7 +3488,8 @@ impl ProviderService {
             AppType::GrokBuild => Ok(String::new()),
             AppType::OpenCode => Self::extract_opencode_common_config(&provider.settings_config),
             AppType::OpenClaw => Self::extract_openclaw_common_config(&provider.settings_config),
-            AppType::Hermes => Ok(String::new()), // Hermes doesn't use common config snippets
+            AppType::Hermes => Ok(String::new()),
+            AppType::KimiDesktop | AppType::KimiCli => Ok(String::new()),
         }
     }
 
@@ -3505,7 +3506,8 @@ impl ProviderService {
             AppType::GrokBuild => Ok(String::new()),
             AppType::OpenCode => Self::extract_opencode_common_config(settings_config),
             AppType::OpenClaw => Self::extract_openclaw_common_config(settings_config),
-            AppType::Hermes => Ok(String::new()), // Hermes doesn't use common config snippets
+            AppType::Hermes => Ok(String::new()),
+            AppType::KimiDesktop | AppType::KimiCli => Ok(String::new()),
         }
     }
 
@@ -4271,6 +4273,16 @@ impl ProviderService {
                     ));
                 }
             }
+            AppType::KimiDesktop | AppType::KimiCli => {
+                // Kimi: TOML 配置以 JSON 对象形式存储在 settings_config
+                if !provider.settings_config.is_object() {
+                    return Err(AppError::localized(
+                        "provider.kimi.settings.not_object",
+                        "Kimi 配置必须是 JSON 对象",
+                        "Kimi configuration must be a JSON object",
+                    ));
+                }
+            }
         }
 
         // Validate and clean UsageScript configuration (common for all app types)
@@ -4475,7 +4487,7 @@ impl ProviderService {
 
                 Ok((api_key, base_url))
             }
-            AppType::OpenClaw | AppType::Hermes => {
+            AppType::OpenClaw | AppType::Hermes | AppType::KimiDesktop | AppType::KimiCli => {
                 // OpenClaw/Hermes use apiKey and baseUrl directly on the object
                 let api_key = provider
                     .settings_config

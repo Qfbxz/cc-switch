@@ -198,7 +198,7 @@ impl Provider {
                 (base_url, api_key)
             }
             // Hermes (config.yaml) flattens credentials at the top level, snake_case.
-            AppType::Hermes => (
+            AppType::Hermes | AppType::KimiDesktop | AppType::KimiCli => (
                 str_at(settings.get("base_url")),
                 str_at(settings.get("api_key")),
             ),

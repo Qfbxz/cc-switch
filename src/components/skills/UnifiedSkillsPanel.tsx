@@ -217,6 +217,8 @@ const UnifiedSkillsPanel = React.forwardRef<
       opencode: 0,
       openclaw: 0,
       hermes: 0,
+      "kimi-desktop": 0,
+      "kimi-cli": 0,
     };
     if (!skills) return counts;
     skills.forEach((skill) => {

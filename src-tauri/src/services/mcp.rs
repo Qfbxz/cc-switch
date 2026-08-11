@@ -145,6 +145,9 @@ impl McpService {
             AppType::Hermes => {
                 mcp::sync_single_server_to_hermes(&Default::default(), &server.id, &server.server)?;
             }
+            AppType::KimiDesktop | AppType::KimiCli => {
+                log::debug!("Kimi manages MCP in its own config.toml, skipping cc-switch sync");
+            }
         }
         Ok(())
     }
@@ -180,6 +183,9 @@ impl McpService {
             }
             AppType::Hermes => {
                 mcp::remove_server_from_hermes(id)?;
+            }
+            AppType::KimiDesktop | AppType::KimiCli => {
+                log::debug!("Kimi manages MCP separately, skipping remove");
             }
         }
         Ok(())

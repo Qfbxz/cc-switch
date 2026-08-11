@@ -138,6 +138,9 @@ impl ConfigService {
             AppType::Hermes => {
                 // Hermes uses additive mode, no live sync needed
             }
+            AppType::KimiDesktop | AppType::KimiCli => {
+                // Kimi uses additive mode, providers managed directly in config.toml
+            }
         }
 
         Ok(())

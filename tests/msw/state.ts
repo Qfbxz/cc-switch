@@ -73,6 +73,8 @@ const createDefaultProviders = (): ProvidersByApp => ({
   opencode: {},
   openclaw: {},
   hermes: {},
+  "kimi-desktop": {},
+  "kimi-cli": {},
 });
 
 const createDefaultCurrent = (): CurrentProviderState => ({
@@ -84,6 +86,8 @@ const createDefaultCurrent = (): CurrentProviderState => ({
   opencode: "",
   openclaw: "",
   hermes: "",
+  "kimi-desktop": "",
+  "kimi-cli": "",
 });
 
 let providers = createDefaultProviders();
@@ -197,6 +201,8 @@ let mcpConfigs: McpConfigState = {
   opencode: {},
   openclaw: {},
   hermes: {},
+  "kimi-desktop": {},
+  "kimi-cli": {},
 };
 
 const cloneProviders = (value: ProvidersByApp) =>
@@ -266,6 +272,8 @@ export const resetProviderState = () => {
     opencode: {},
     openclaw: {},
     hermes: {},
+    "kimi-desktop": {},
+    "kimi-cli": {},
   };
 };
 
