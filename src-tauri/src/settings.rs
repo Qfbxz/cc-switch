@@ -46,9 +46,9 @@ pub struct VisibleApps {
     pub openclaw: bool,
     #[serde(default)]
     pub hermes: bool,
-    #[serde(default = "default_true")]
+    #[serde(rename = "kimi-desktop", alias = "kimiDesktop", alias = "kimi_desktop", default = "default_true")]
     pub kimi_desktop: bool,
-    #[serde(default = "default_true")]
+    #[serde(rename = "kimi-cli", alias = "kimiCli", alias = "kimi_cli", default = "default_true")]
     pub kimi_cli: bool,
 }
 
