@@ -878,7 +878,9 @@
       "defaultCostMultiplierRequired": "默认倍率不能为空",
       "defaultCostMultiplierInvalid": "默认倍率格式不正确"
     },
-    "saveFailedGeneric": "保存失败，请重试"
+    "saveFailedGeneric": "保存失败，请重试",
+    "kimiDesktopConfigDir": "Kimi 桌面版配置目录",
+    "kimiCliConfigDir": "Kimi CLI 配置目录"
   },
   "apps": {
     "claude": "Claude",
@@ -890,7 +892,9 @@
     "grokbuild": "Grok Build",
     "opencode": "OpenCode",
     "openclaw": "OpenClaw",
-    "hermes": "Hermes"
+    "hermes": "Hermes",
+    "kimiDesktop": "Kimi 桌面版",
+    "kimiCli": "Kimi CLI"
   },
   "appSwitcher": {
     "more": "更多应用"

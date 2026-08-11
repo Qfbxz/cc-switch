@@ -878,7 +878,9 @@
       "defaultCostMultiplierRequired": "デフォルト倍率は必須です",
       "defaultCostMultiplierInvalid": "デフォルト倍率の形式が正しくありません"
     },
-    "saveFailedGeneric": "保存に失敗しました。もう一度お試しください"
+    "saveFailedGeneric": "保存に失敗しました。もう一度お試しください",
+    "kimiDesktopConfigDir": "Kimi デスクトップ設定ディレクトリ",
+    "kimiCliConfigDir": "Kimi CLI 設定ディレクトリ"
   },
   "apps": {
     "claude": "Claude",
@@ -890,7 +892,9 @@
     "grokbuild": "Grok Build",
     "opencode": "OpenCode",
     "openclaw": "OpenClaw",
-    "hermes": "Hermes"
+    "hermes": "Hermes",
+    "kimiDesktop": "Kimi デスクトップ",
+    "kimiCli": "Kimi CLI"
   },
   "appSwitcher": {
     "more": "その他のアプリ"

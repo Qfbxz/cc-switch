@@ -63,8 +63,8 @@ impl Default for VisibleApps {
             opencode: true,
             openclaw: true,
             hermes: false, // 默认不显示，需用户手动启用
-            kimi_desktop: false,
-            kimi_cli: false,
+            kimi_desktop: true,
+            kimi_cli: true,
         }
     }
 }

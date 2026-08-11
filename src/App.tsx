@@ -212,8 +212,8 @@ function App() {
     opencode: true,
     openclaw: true,
     hermes: true,
-    "kimi-desktop": false,
-    "kimi-cli": false,
+    "kimi-desktop": true,
+    "kimi-cli": true,
   };
 
   const getFirstVisibleApp = (): AppId => {
