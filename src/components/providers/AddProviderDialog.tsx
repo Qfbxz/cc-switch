@@ -50,7 +50,7 @@ export function AddProviderDialog({
   const showUniversalTab =
     appId !== "opencode" &&
     appId !== "openclaw" &&
-    appId !== "hermes" &&
+    appId !== "hermes" && appId !== "kimi-desktop" && appId !== "kimi-cli" &&
     appId !== "grokbuild" &&
     appId !== "claude-desktop";
   const [activeTab, setActiveTab] = useState<"app-specific" | "universal">(
@@ -160,7 +160,7 @@ export function AddProviderDialog({
 
       // OpenCode/OpenClaw: pass providerKey for ID generation
       if (
-        (appId === "opencode" || appId === "openclaw" || appId === "hermes") &&
+        (appId === "opencode" || appId === "openclaw" || appId === "hermes" || appId === "kimi-desktop" || appId === "kimi-cli") &&
         values.providerKey
       ) {
         providerData.providerKey = values.providerKey;

@@ -5,7 +5,7 @@ import { homeDir, join } from "@tauri-apps/api/path";
 import { settingsApi, type AppId } from "@/lib/api";
 import type { SettingsFormState } from "./useSettingsForm";
 
-export type DirectoryAppId = Exclude<AppId, "claude-desktop" | "kimi-desktop" | "kimi-cli">;
+export type DirectoryAppId = Exclude<AppId, "claude-desktop">;
 type AppDirectoryKey =
   | "claude"
   | "codex"
@@ -13,7 +13,9 @@ type AppDirectoryKey =
   | "grokbuild"
   | "opencode"
   | "openclaw"
-  | "hermes";
+  | "hermes"
+  | "kimi-desktop"
+  | "kimi-cli";
 type DirectoryKey = "appConfig" | AppDirectoryKey;
 
 export interface ResolvedDirectories {
@@ -25,6 +27,8 @@ export interface ResolvedDirectories {
   opencode: string;
   openclaw: string;
   hermes: string;
+  "kimi-desktop": string;
+  "kimi-cli": string;
 }
 
 // Single source of truth for per-app directory metadata.
@@ -39,6 +43,8 @@ const APP_DIRECTORY_META: Record<
   opencode: { key: "opencode", defaultFolder: ".config/opencode" },
   openclaw: { key: "openclaw", defaultFolder: ".openclaw" },
   hermes: { key: "hermes", defaultFolder: ".hermes" },
+  "kimi-desktop": { key: "kimi-desktop", defaultFolder: "Library/Application Support/kimi-desktop" },
+  "kimi-cli": { key: "kimi-cli", defaultFolder: ".kimi-code" },
 };
 
 const DIRECTORY_KEY_TO_SETTINGS_FIELD: Record<
@@ -52,6 +58,8 @@ const DIRECTORY_KEY_TO_SETTINGS_FIELD: Record<
   opencode: "opencodeConfigDir",
   openclaw: "openclawConfigDir",
   hermes: "hermesConfigDir",
+  "kimi-desktop": "kimiDesktopConfigDir",
+  "kimi-cli": "kimiCliConfigDir",
 };
 
 const sanitizeDir = (value?: string | null): string | undefined => {
@@ -138,6 +146,8 @@ export function useDirectorySettings({
     opencode: "",
     openclaw: "",
     hermes: "",
+    "kimi-desktop": "",
+    "kimi-cli": "",
   });
   const [isLoading, setIsLoading] = useState(true);
 
@@ -150,6 +160,8 @@ export function useDirectorySettings({
     opencode: "",
     openclaw: "",
     hermes: "",
+    "kimi-desktop": "",
+    "kimi-cli": "",
   });
   const initialAppConfigDirRef = useRef<string | undefined>(undefined);
 
@@ -169,6 +181,8 @@ export function useDirectorySettings({
           opencodeDir,
           openclawDir,
           hermesDir,
+          kimiDesktopDir,
+          kimiCliDir,
           defaultAppConfig,
           defaultClaudeDir,
           defaultCodexDir,
@@ -177,6 +191,8 @@ export function useDirectorySettings({
           defaultOpencodeDir,
           defaultOpenclawDir,
           defaultHermesDir,
+          defaultKimiDesktopDir,
+          defaultKimiCliDir,
         ] = await Promise.all([
           settingsApi.getAppConfigDirOverride(),
           settingsApi.getConfigDir("claude"),
@@ -186,6 +202,8 @@ export function useDirectorySettings({
           settingsApi.getConfigDir("opencode"),
           settingsApi.getConfigDir("openclaw"),
           settingsApi.getConfigDir("hermes"),
+          settingsApi.getConfigDir("kimi-desktop"),
+          settingsApi.getConfigDir("kimi-cli"),
           computeDefaultAppConfigDir(),
           computeDefaultConfigDir("claude"),
           computeDefaultConfigDir("codex"),
@@ -194,6 +212,8 @@ export function useDirectorySettings({
           computeDefaultConfigDir("opencode"),
           computeDefaultConfigDir("openclaw"),
           computeDefaultConfigDir("hermes"),
+          computeDefaultConfigDir("kimi-desktop"),
+          computeDefaultConfigDir("kimi-cli"),
         ]);
 
         if (!active) return;
@@ -209,6 +229,8 @@ export function useDirectorySettings({
           opencode: defaultOpencodeDir ?? "",
           openclaw: defaultOpenclawDir ?? "",
           hermes: defaultHermesDir ?? "",
+          "kimi-desktop": defaultKimiDesktopDir ?? "",
+          "kimi-cli": defaultKimiCliDir ?? "",
         };
 
         setAppConfigDir(normalizedOverride);
@@ -223,6 +245,8 @@ export function useDirectorySettings({
           opencode: opencodeDir || defaultsRef.current.opencode,
           openclaw: openclawDir || defaultsRef.current.openclaw,
           hermes: hermesDir || defaultsRef.current.hermes,
+          "kimi-desktop": kimiDesktopDir || defaultsRef.current["kimi-desktop"],
+          "kimi-cli": kimiCliDir || defaultsRef.current["kimi-cli"],
         });
       } catch (error) {
         console.error(
@@ -365,6 +389,8 @@ export function useDirectorySettings({
         opencode: overrides?.opencode ?? defaultsRef.current.opencode,
         openclaw: overrides?.openclaw ?? defaultsRef.current.openclaw,
         hermes: overrides?.hermes ?? defaultsRef.current.hermes,
+        "kimi-desktop": overrides?.["kimi-desktop"] ?? defaultsRef.current["kimi-desktop"],
+        "kimi-cli": overrides?.["kimi-cli"] ?? defaultsRef.current["kimi-cli"],
       });
     },
     [],

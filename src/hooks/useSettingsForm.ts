@@ -125,6 +125,8 @@ export function useSettingsForm(): UseSettingsFormResult {
       grokConfigDir: sanitizeDir(data.grokConfigDir),
       opencodeConfigDir: sanitizeDir(data.opencodeConfigDir),
       openclawConfigDir: sanitizeDir(data.openclawConfigDir),
+      kimiDesktopConfigDir: sanitizeDir(data.kimiDesktopConfigDir),
+      kimiCliConfigDir: sanitizeDir(data.kimiCliConfigDir),
       language: normalizedLanguage,
     };
 
@@ -192,6 +194,8 @@ export function useSettingsForm(): UseSettingsFormResult {
         grokConfigDir: sanitizeDir(serverData.grokConfigDir),
         opencodeConfigDir: sanitizeDir(serverData.opencodeConfigDir),
         openclawConfigDir: sanitizeDir(serverData.openclawConfigDir),
+        kimiDesktopConfigDir: sanitizeDir(serverData.kimiDesktopConfigDir),
+        kimiCliConfigDir: sanitizeDir(serverData.kimiCliConfigDir),
         language: normalizedLanguage,
       };
 

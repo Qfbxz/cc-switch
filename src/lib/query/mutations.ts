@@ -71,7 +71,7 @@ export const useAddProviderMutation = (appId: AppId) => {
 
       let id: string;
 
-      if (appId === "opencode" || appId === "openclaw" || appId === "hermes") {
+      if (appId === "opencode" || appId === "openclaw" || appId === "hermes" || appId === "kimi-desktop" || appId === "kimi-cli") {
         if (
           providerInput.category === "omo" ||
           providerInput.category === "omo-slim"

@@ -11,6 +11,9 @@ use std::path::PathBuf;
 /// 获取 Kimi CLI 配置目录。
 /// 优先级: KIMI_CODE_HOME 环境变量 > ~/.kimi-code
 pub fn get_kimi_cli_dir() -> PathBuf {
+    if let Some(override_dir) = crate::settings::get_kimi_cli_override_dir() {
+        return override_dir;
+    }
     if let Ok(custom) = std::env::var("KIMI_CODE_HOME") {
         if !custom.is_empty() {
             return PathBuf::from(custom);
@@ -27,6 +30,9 @@ pub fn get_kimi_cli_config_path() -> PathBuf {
 /// 获取 Kimi 桌面版 daimon 配置目录。
 /// macOS: ~/Library/Application Support/kimi-desktop/daimon-share
 pub fn get_kimi_desktop_dir() -> PathBuf {
+    if let Some(override_dir) = crate::settings::get_kimi_desktop_override_dir() {
+        return override_dir;
+    }
     if let Some(home) = std::env::var_os("HOME") {
         let mut p = PathBuf::from(home);
         if cfg!(target_os = "macos") {
