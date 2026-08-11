@@ -72,6 +72,8 @@ describe("useDirectorySettings", () => {
       if (app === "grokbuild") return "/remote/grok";
       if (app === "opencode") return "/remote/opencode";
       if (app === "openclaw") return "/remote/openclaw";
+      if (app === "kimi-desktop") return "/remote/kimi-desktop";
+      if (app === "kimi-cli") return "/remote/kimi-cli";
       return "/remote/hermes";
     });
     selectConfigDirectoryMock.mockReset();
@@ -96,6 +98,8 @@ describe("useDirectorySettings", () => {
       opencode: "/remote/opencode",
       openclaw: "/remote/openclaw",
       hermes: "/remote/hermes",
+      "kimi-desktop": "/remote/kimi-desktop",
+      "kimi-cli": "/remote/kimi-cli",
     });
   });
 
