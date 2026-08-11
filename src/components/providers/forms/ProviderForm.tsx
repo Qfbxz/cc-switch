@@ -50,6 +50,7 @@ import {
   hermesProviderPresets,
   type HermesProviderPreset,
 } from "@/config/hermesProviderPresets";
+import { kimiProviderPresets } from "@/config/kimiProviderPresets";
 import { OpenCodeFormFields } from "./OpenCodeFormFields";
 import { OpenClawFormFields } from "./OpenClawFormFields";
 import { HermesFormFields } from "./HermesFormFields";
@@ -123,6 +124,8 @@ import { HERMES_DEFAULT_CONFIG } from "./hooks/useHermesFormState";
 import { resolveManagedAccountId } from "@/lib/authBinding";
 import { useOpenClawLiveProviderIds } from "@/hooks/useOpenClaw";
 import { useHermesLiveProviderIds } from "@/hooks/useHermes";
+
+const KIMI_DEFAULT_CONFIG = JSON.stringify({ base_url: "", api_key: "", model: "" }, null, 2);
 
 type PresetEntry = {
   id: string;
@@ -394,7 +397,9 @@ function ProviderFormFull({
                 ? OPENCLAW_DEFAULT_CONFIG
                 : appId === "hermes"
                   ? HERMES_DEFAULT_CONFIG
-                  : CLAUDE_DEFAULT_CONFIG,
+                  : appId === "kimi-desktop" || appId === "kimi-cli"
+                    ? KIMI_DEFAULT_CONFIG
+                    : CLAUDE_DEFAULT_CONFIG,
       icon: initialData?.icon ?? "",
       iconColor: initialData?.iconColor ?? "",
     }),
@@ -682,7 +687,7 @@ function ProviderFormFull({
     [t],
   );
 
-  const presetEntries = useMemo(() => {
+  const presetEntries = useMemo<PresetEntry[]>(() => {
     if (appId === "codex") {
       return codexProviderPresets.map<PresetEntry>((preset, index) => ({
         id: `codex-${index}`,
@@ -707,6 +712,11 @@ function ProviderFormFull({
       return hermesProviderPresets.map<PresetEntry>((preset, index) => ({
         id: `hermes-${index}`,
         preset,
+      }));
+    } else if (appId === "kimi-desktop" || appId === "kimi-cli") {
+      return kimiProviderPresets.map((preset, index) => ({
+        id: `kimi-${index}`,
+        preset: preset as unknown as PresetEntry["preset"],
       }));
     }
     return providerPresets

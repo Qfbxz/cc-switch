@@ -16,6 +16,13 @@ export interface KimiProviderPreset {
   };
   category?: ProviderCategory;
   isOfficial?: boolean;
+  isPartner?: boolean;
+  primePartner?: boolean;
+  partnerPromotionKey?: string;
+  templateValues?: Record<string, { label: string; value: string; placeholder?: string }>;
+  theme?: { primary: string };
+  icon?: string;
+  iconColor?: string;
   isCustomTemplate?: boolean;
 }
 
