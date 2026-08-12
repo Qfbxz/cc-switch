@@ -729,6 +729,18 @@ impl ProxyService {
         // OpenCode and OpenClaw don't support proxy features, always return false
         let opencode_enabled = false;
         let openclaw_enabled = false;
+        let kimi_desktop_enabled = self
+            .db
+            .get_proxy_config_for_app("kimi-desktop")
+            .await
+            .map(|c| c.enabled)
+            .unwrap_or(false);
+        let kimi_cli_enabled = self
+            .db
+            .get_proxy_config_for_app("kimi-cli")
+            .await
+            .map(|c| c.enabled)
+            .unwrap_or(false);
 
         Ok(ProxyTakeoverStatus {
             claude: claude_enabled,
@@ -737,6 +749,8 @@ impl ProxyService {
             grokbuild: grokbuild_enabled,
             opencode: opencode_enabled,
             openclaw: openclaw_enabled,
+            kimi_desktop: kimi_desktop_enabled,
+            kimi_cli: kimi_cli_enabled,
         })
     }
 
@@ -980,6 +994,7 @@ impl ProxyService {
             AppType::Codex => self.read_codex_live()?,
             AppType::Gemini => self.read_gemini_live()?,
             AppType::GrokBuild => self.read_grok_live()?,
+            AppType::KimiDesktop | AppType::KimiCli => self.read_kimi_live(app_type)?,
             _ => return Err("该应用不支持代理功能".to_string()),
         };
 
@@ -1243,6 +1258,13 @@ impl ProxyService {
                     }
                 }
             }
+            AppType::KimiDesktop | AppType::KimiCli => {
+                // Kimi 的上游供应商 API key 由用户在 CC Switch 界面中设置，
+                // 存储在 provider.settings_config.api_key 中。
+                // config.toml 中的 api_key 是 Kimi Desktop 客户端自己的供应商配置
+                //（如 daimon-kimi-code 的官方 key），与 CC Switch 的上游供应商无关。
+                // 因此不从 config.toml 提取 api_key，避免覆盖用户设置的正确值。
+            }
             _ => {}
         }
 
@@ -1458,6 +1480,8 @@ impl ProxyService {
             AppType::Codex => ("codex", self.read_codex_live()?),
             AppType::Gemini => ("gemini", self.read_gemini_live()?),
             AppType::GrokBuild => ("grokbuild", self.read_grok_live()?),
+            AppType::KimiDesktop => ("kimi-desktop", self.read_kimi_live(app_type)?),
+            AppType::KimiCli => ("kimi-cli", self.read_kimi_live(app_type)?),
             _ => return Err("该应用不支持代理功能".to_string()),
         };
 
@@ -1515,6 +1539,8 @@ impl ProxyService {
         let proxy_origin = format!("http://{}:{}", connect_host_for_url, listen_port);
         let proxy_url = proxy_origin.clone();
         let proxy_codex_base_url = format!("{}/v1", proxy_origin.trim_end_matches('/'));
+        // Kimi 用专属前缀 /kimi，让代理能区分 Kimi 请求与 Codex 请求
+        let proxy_kimi_base_url = format!("{}/kimi/v1", proxy_origin.trim_end_matches('/'));
 
         Ok((proxy_url, proxy_codex_base_url))
     }
@@ -1679,6 +1705,25 @@ impl ProxyService {
                 self.write_grok_live(&live_config)?;
                 log::info!("Grok Build Live 配置已接管，代理地址: {proxy_grok_base_url}");
             }
+            AppType::KimiDesktop | AppType::KimiCli => {
+                let live_config = self.read_kimi_live(app_type)?;
+                let config_text = live_config
+                    .get("config")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+                // Kimi CLI / Desktop 用不同前缀，让代理能区分请求来源
+                let kimi_prefix = match app_type {
+                    AppType::KimiCli => "kimi-cli",
+                    AppType::KimiDesktop => "kimi-desktop",
+                    _ => "kimi",
+                };
+                let proxy_kimi_base_url =
+                    format!("{}/{}/v1", proxy_url.trim_end_matches('/'), kimi_prefix);
+                let taken_over =
+                    Self::apply_kimi_takeover_fields(config_text, &proxy_kimi_base_url);
+                self.write_kimi_live(app_type, &json!({ "config": taken_over }))?;
+                log::info!("Kimi Live 配置已接管，代理地址: {proxy_kimi_base_url}");
+            }
             _ => return Err("该应用不支持代理功能".to_string()),
         }
 
@@ -1756,6 +1801,24 @@ impl ProxyService {
                     }
                 }
             }
+            AppType::KimiDesktop | AppType::KimiCli => {
+                if let Ok(live_config) = self.read_kimi_live(app_type) {
+                    let config_text = live_config
+                        .get("config")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("");
+                    let kimi_prefix = match app_type {
+                        AppType::KimiCli => "kimi-cli",
+                        AppType::KimiDesktop => "kimi-desktop",
+                        _ => "kimi",
+                    };
+                    let proxy_kimi_base_url =
+                        format!("{}/{}/v1", proxy_url.trim_end_matches('/'), kimi_prefix);
+                    let taken_over =
+                        Self::apply_kimi_takeover_fields(config_text, &proxy_kimi_base_url);
+                    let _ = self.write_kimi_live(app_type, &json!({ "config": taken_over }));
+                }
+            }
             _ => {}
         }
 
@@ -1794,6 +1857,19 @@ impl ProxyService {
                         .map_err(|e| format!("解析 Grok Build 备份失败: {e}"))?;
                     self.write_grok_live(&config)?;
                     log::info!("Grok Build Live 配置已恢复");
+                }
+            }
+            AppType::KimiDesktop | AppType::KimiCli => {
+                let app_key = match app_type {
+                    AppType::KimiDesktop => "kimi-desktop",
+                    AppType::KimiCli => "kimi-cli",
+                    _ => unreachable!(),
+                };
+                if let Ok(Some(backup)) = self.db.get_live_backup(app_key).await {
+                    let config: Value = serde_json::from_str(&backup.original_config)
+                        .map_err(|e| format!("解析 Kimi 备份失败: {e}"))?;
+                    self.write_kimi_live(app_type, &config)?;
+                    log::info!("Kimi Live 配置已恢复 ({app_key})");
                 }
             }
             _ => {}
@@ -1901,6 +1977,7 @@ impl ProxyService {
             AppType::Codex => self.write_codex_live(config),
             AppType::Gemini => self.write_gemini_live(config),
             AppType::GrokBuild => self.write_grok_live(config),
+            AppType::KimiDesktop | AppType::KimiCli => self.write_kimi_live(app_type, config),
             _ => Err("该应用不支持代理功能".to_string()),
         }
     }
@@ -1921,6 +1998,10 @@ impl ProxyService {
             },
             AppType::GrokBuild => match self.read_grok_live() {
                 Ok(config) => Self::is_grok_live_taken_over(&config),
+                Err(_) => false,
+            },
+            AppType::KimiDesktop | AppType::KimiCli => match self.read_kimi_live(app_type) {
+                Ok(config) => Self::kimi_live_is_taken_over(&config),
                 Err(_) => false,
             },
             _ => false,
@@ -2324,6 +2405,7 @@ impl ProxyService {
             AppType::Codex => Self::is_codex_live_taken_over(config),
             AppType::Gemini => Self::is_gemini_live_taken_over(config),
             AppType::GrokBuild => Self::is_grok_live_taken_over(config),
+            AppType::KimiDesktop | AppType::KimiCli => Self::kimi_live_is_taken_over(config),
             _ => false,
         }
     }
@@ -2421,6 +2503,8 @@ impl ProxyService {
                 .map_err(|e| format!("序列化 Codex 配置失败: {e}"))?,
             AppType::GrokBuild => serde_json::to_string(&effective_settings)
                 .map_err(|e| format!("序列化 Grok Build 配置失败: {e}"))?,
+            AppType::KimiDesktop | AppType::KimiCli => serde_json::to_string(&effective_settings)
+                .map_err(|e| format!("序列化 Kimi 配置失败: {e}"))?,
             AppType::Gemini => {
                 // Gemini takeover 仅修改 .env；settings.json（含 mcpServers）保持原样。
                 let env_backup = if let Some(env) = effective_settings.get("env") {
@@ -2613,6 +2697,23 @@ impl ProxyService {
             server
                 .set_active_target(app_type_enum.as_str(), &provider.id, &provider.name)
                 .await;
+        }
+
+        // Kimi 热切换：更新 cc-switch provider 的 type/base_url 跟随新供应商协议
+        if matches!(app_type_enum, AppType::KimiDesktop | AppType::KimiCli) {
+            let wire_api = provider
+                .settings_config
+                .get("wire_api")
+                .and_then(|v| v.as_str())
+                .unwrap_or("openai");
+            let proxy_origin = "http://127.0.0.1:15721".to_string();
+            if let Err(e) = crate::kimi_config::update_cc_switch_type(
+                &app_type_enum,
+                wire_api,
+                &proxy_origin,
+            ) {
+                log::warn!("热切换：更新 cc-switch type 失败: {e}");
+            }
         }
 
         Ok(HotSwitchOutcome {
@@ -3055,6 +3156,115 @@ impl ProxyService {
     fn write_grok_live(&self, config: &Value) -> Result<(), String> {
         crate::grok_config::write_grok_live_settings(config)
             .map_err(|e| format!("写入 Grok Build 配置失败: {e}"))
+    }
+
+    fn read_kimi_live(&self, app_type: &AppType) -> Result<Value, String> {
+        let config_text = match app_type {
+            AppType::KimiDesktop => crate::kimi_config::read_kimi_desktop_config_text(),
+            AppType::KimiCli => crate::kimi_config::read_kimi_cli_config_text(),
+            _ => return Err("非 Kimi 应用".to_string()),
+        }
+        .map_err(|e| format!("读取 Kimi 配置失败: {e}"))?;
+        Ok(serde_json::json!({ "config": config_text }))
+    }
+
+    fn write_kimi_live(&self, app_type: &AppType, config: &Value) -> Result<(), String> {
+        let config_text = config
+            .get("config")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| "Kimi 配置缺少 config 字段".to_string())?;
+        let dir = crate::kimi_config::get_kimi_dir(app_type);
+        let path = match app_type {
+            AppType::KimiDesktop => {
+                crate::kimi_config::get_kimi_desktop_agent_config_path()
+            }
+            AppType::KimiCli => crate::kimi_config::get_kimi_cli_config_path(),
+            _ => return Err("非 Kimi 应用".to_string()),
+        };
+        // agentFile 的父目录可能不在 daimon-share 根下，用 path.parent()
+        let target_dir = path.parent().unwrap_or(&dir);
+        std::fs::create_dir_all(target_dir)
+            .map_err(|e| format!("创建 Kimi 配置目录失败: {e}"))?;
+        std::fs::write(&path, config_text)
+            .map_err(|e| format!("写入 Kimi 配置失败: {e}"))?;
+        Ok(())
+    }
+
+    /// 在 Kimi config.toml 里追加一个特殊的 `cc-switch` provider + model。
+    ///
+    /// 设计：不修改用户原有的第三方 provider（它们保持直连，用户选哪个就用哪个）。
+    /// 只追加一个 `cc-switch` 入口模型，用户在 Kimi 里选它才走代理：
+    /// - 选 `cc-switch` → 请求走本地代理 → 代理转发到 CC Switch 当前供应商
+    /// - 选其他模型（deepseek/glm 等）→ 直连，不走代理
+    ///
+    /// 这样完全不影响 Kimi 原有的模型选择逻辑。
+    fn apply_kimi_takeover_fields(
+        config_text: &str,
+        proxy_base_url: &str,
+    ) -> String {
+        // 先移除旧的 cc-switch 段（避免重复追加）
+        let cleaned = Self::remove_cc_switch_sections(config_text);
+
+        let mut out = cleaned;
+        if !out.ends_with('\n') && !out.is_empty() {
+            out.push('\n');
+        }
+
+        // 追加 cc-switch provider（用 openai 协议，通用兼容）
+        out.push_str(&format!(
+            "\n# CC Switch 代理入口：在 Kimi 里选此模型走代理，选其他模型直连\n"
+        ));
+        out.push_str("[providers.\"cc-switch\"]\n");
+        out.push_str("type = \"openai\"\n");
+        out.push_str(&format!("base_url = \"{}\"\n", proxy_base_url));
+        out.push_str(&format!("api_key = \"{}\"\n", PROXY_TOKEN_PLACEHOLDER));
+        out.push_str("temperature = 0.2\n");
+
+        // 追加 cc-switch model（用户在模型列表里看到它）
+        out.push_str("\n[models.\"cc-switch\"]\n");
+        out.push_str("provider = \"cc-switch\"\n");
+        out.push_str("model = \"auto\"\n");
+        out.push_str("max_context_size = 1048576\n");
+        out.push_str(
+            "capabilities = [\"thinking\", \"tool_use\", \"image_in\", \"video_in\"]\n",
+        );
+        out.push_str("display_name = \"CC Switch（代理路由）\"\n");
+
+        out
+    }
+
+    /// 检测 Kimi config.toml 是否已被代理接管（含 cc-switch provider 段）
+    fn kimi_live_is_taken_over(config: &Value) -> bool {
+        config
+            .get("config")
+            .and_then(|v| v.as_str())
+            .map(|text| text.contains("[providers.\"cc-switch\"]"))
+            .unwrap_or(false)
+    }
+
+    /// 移除 config.toml 里旧的 cc-switch provider 和 model 段（避免重复追加）。
+    fn remove_cc_switch_sections(text: &str) -> String {
+        let mut result: Vec<String> = Vec::new();
+        let mut skip = false;
+        for line in text.lines() {
+            let trimmed = line.trim();
+            if trimmed.starts_with('[') && trimmed.ends_with(']') {
+                // 检测 cc-switch 相关的 section
+                skip = trimmed == "[providers.\"cc-switch\"]"
+                    || trimmed == "[models.\"cc-switch\"]"
+                    || trimmed.starts_with("[providers.\"cc-switch\".");
+            }
+            if skip {
+                // 空行或下一个 section 开头时停止跳过
+                if trimmed.starts_with('[') && !trimmed.contains("cc-switch") {
+                    skip = false;
+                    result.push(line.to_string());
+                }
+                continue;
+            }
+            result.push(line.to_string());
+        }
+        result.join("\n")
     }
 
     // ==================== 原有方法 ====================
@@ -5351,6 +5561,59 @@ model = "gpt-5.1-codex"
             .expect("base_url should exist");
 
         assert_eq!(base_url, new_url);
+    }
+
+    #[test]
+    fn kimi_takeover_adds_cc_switch_model_without_touching_existing_providers() {
+        let input = r#"default_model = "glm/5.2"
+
+[providers.glm]
+type = "anthropic"
+api_key = "real-key-12345"
+base_url = "https://open.bigmodel.cn/api/anthropic"
+
+[models."glm/5.2"]
+provider = "glm"
+model = "glm-5.2"
+"#;
+        let proxy_url = "http://127.0.0.1:15721/kimi/v1";
+        let output = ProxyService::apply_kimi_takeover_fields(input, proxy_url);
+
+        // 验证追加了 cc-switch provider + model
+        assert!(output.contains("[providers.\"cc-switch\"]"));
+        assert!(output.contains("[models.\"cc-switch\"]"));
+        assert!(output.contains(&format!("base_url = \"{}\"", proxy_url)));
+
+        // 验证原有 provider 没被改动（base_url / api_key 保持原样）
+        assert!(output.contains("base_url = \"https://open.bigmodel.cn/api/anthropic\""));
+        assert!(output.contains("api_key = \"real-key-12345\""));
+        // cc-switch 用 PROXY_MANAGED，但原有 glm 段的 api_key 应保持 real-key
+        assert!(output.contains("[providers.glm]\ntype = \"anthropic\"\napi_key = \"real-key-12345\""));
+    }
+
+    #[test]
+    fn kimi_takeover_removes_old_cc_switch_section_before_readding() {
+        let input = r#"default_model = "glm/5.2"
+
+[providers."cc-switch"]
+type = "openai"
+base_url = "http://127.0.0.1:15721/kimi/v1"
+api_key = "PROXY_MANAGED"
+
+[models."cc-switch"]
+provider = "cc-switch"
+model = "auto"
+
+[providers.glm]
+type = "anthropic"
+"#;
+        let output = ProxyService::apply_kimi_takeover_fields(input, "http://127.0.0.1:15721/kimi/v1");
+
+        // cc-switch 段只出现一次（provider + model 各一次）
+        let count = output.matches("[providers.\"cc-switch\"]").count();
+        assert_eq!(count, 1, "cc-switch provider 段应只出现一次");
+        let model_count = output.matches("[models.\"cc-switch\"]").count();
+        assert_eq!(model_count, 1, "cc-switch model 段应只出现一次");
     }
 
     #[tokio::test]

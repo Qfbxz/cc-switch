@@ -98,3 +98,50 @@ export async function extractCommonConfigSnippet(
 
   return invoke<string>("extract_common_config_snippet", args);
 }
+
+/**
+ * 从 LM Studio 拉取已加载的本地模型，同步到 Kimi CLI/Desktop 的 config.toml。
+ * 在 Kimi 里就能直接选到 LM Studio 加载的本地模型。
+ *
+ * @param app - "kimi-cli" 或 "kimi-desktop"
+ * @param baseUrl - LM Studio 端点（默认 http://localhost:1234/v1）
+ * @param providerType - 写入 config.toml 的 provider type（"anthropic" / "openai"）
+ * @returns 同步的模型 ID 列表
+ */
+export async function syncLmstudioModelsToKimi(
+  app: "kimi-cli" | "kimi-desktop",
+  baseUrl?: string,
+  providerType?: "anthropic" | "openai",
+): Promise<string[]> {
+  return invoke<string[]>("sync_lmstudio_models_to_kimi", {
+    app,
+    baseUrl: baseUrl ?? null,
+    providerType: providerType ?? null,
+  });
+}
+
+/**
+ * 通用：把指定 provider 的模型同步到 Kimi config.toml。
+ * 先删除该 provider 的所有旧 models，再从 /v1/models 拉取最新列表写入。
+ *
+ * @param app - "kimi-cli" 或 "kimi-desktop"
+ * @param providerKey - provider 名（如 "lmstudio"、"zen"）
+ * @param baseUrl - provider 的 API 端点
+ * @param providerType - "anthropic" / "openai"
+ * @param filter - 可选，模型 ID 过滤（如 "free"）
+ */
+export async function syncProviderModelsToKimi(
+  app: "kimi-cli" | "kimi-desktop",
+  providerKey: string,
+  baseUrl: string,
+  providerType?: "anthropic" | "openai",
+  filter?: string,
+): Promise<string[]> {
+  return invoke<string[]>("sync_provider_models_to_kimi", {
+    app,
+    providerKey,
+    baseUrl,
+    providerType: providerType ?? null,
+    filter: filter ?? null,
+  });
+}

@@ -1169,7 +1169,25 @@ pub(crate) fn write_live_snapshot(app_type: &AppType, provider: &Provider) -> Re
             log::debug!("Hermes provider '{}' written to live config", provider.id);
         }
         AppType::KimiDesktop | AppType::KimiCli => {
-            log::debug!("Kimi provider '{}' managed in config.toml directly", provider.id);
+            // Kimi 的 config.toml 由用户自己维护，CC Switch 不覆盖供应商配置。
+            // 但 cc-switch provider 的 type 需要跟随当前供应商的协议，
+            // 这样 Kimi 发对的请求格式，代理直接透传，不需要协议转换。
+            let wire_api = provider
+                .settings_config
+                .get("wire_api")
+                .and_then(|v| v.as_str())
+                .unwrap_or("openai");
+            let proxy_origin = "http://127.0.0.1:15721".to_string();
+            if let Err(e) =
+                crate::kimi_config::update_cc_switch_type(app_type, wire_api, &proxy_origin)
+            {
+                log::warn!("更新 cc-switch type 失败: {e}");
+            }
+            log::debug!(
+                "Kimi provider '{}' 切换为当前，cc-switch type → {}",
+                provider.id,
+                wire_api
+            );
         }
     }
     Ok(())

@@ -1052,7 +1052,9 @@ function App() {
                       onSetAsDefault={
                         activeApp === "openclaw"
                           ? setAsDefaultModel
-                          : activeApp === "hermes"
+                          : activeApp === "hermes" ||
+                              activeApp === "kimi-desktop" ||
+                              activeApp === "kimi-cli"
                             ? switchProvider
                             : undefined
                       }

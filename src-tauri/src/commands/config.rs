@@ -444,3 +444,60 @@ pub async fn extract_common_config_snippet(
     crate::services::provider::ProviderService::extract_common_config_snippet(&state, app)
         .map_err(|e| e.to_string())
 }
+
+/// 从 LM Studio 拉取已加载的本地模型，同步到 Kimi CLI/Desktop 的 config.toml。
+///
+/// 参数：
+/// - app: "kimi-cli" 或 "kimi-desktop"
+/// - base_url: LM Studio 端点（默认 http://localhost:1234/v1）
+/// - provider_type: 写入 config.toml 的 provider type（"anthropic" / "openai"）
+#[tauri::command]
+pub async fn sync_lmstudio_models_to_kimi(
+    app: String,
+    base_url: Option<String>,
+    provider_type: Option<String>,
+) -> Result<Vec<String>, String> {
+    let app_type = crate::app_config::AppType::from_str(&app)
+        .map_err(|e| format!("无效的应用类型: {e}"))?;
+
+    let ptype = provider_type.unwrap_or_else(|| "anthropic".to_string());
+
+    crate::kimi_config::sync_lmstudio_models_to_kimi(
+        &app_type,
+        base_url.as_deref(),
+        &ptype,
+    )
+    .map_err(|e| e.to_string())
+}
+
+/// 通用：把指定 provider 的模型同步到 Kimi config.toml。
+/// 先删除该 provider 的所有旧 models，再从 /v1/models 拉取最新列表写入。
+///
+/// 参数：
+/// - app: "kimi-cli" 或 "kimi-desktop"
+/// - providerKey: config.toml 里的 provider 名（如 "lmstudio"、"zen"）
+/// - baseUrl: provider 的 API 端点
+/// - providerType: "anthropic" / "openai"
+/// - filter: 可选，模型 ID 过滤（如 "free" 只同步免费模型）
+#[tauri::command]
+pub async fn sync_provider_models_to_kimi(
+    app: String,
+    provider_key: String,
+    base_url: String,
+    provider_type: Option<String>,
+    filter: Option<String>,
+) -> Result<Vec<String>, String> {
+    let app_type = crate::app_config::AppType::from_str(&app)
+        .map_err(|e| format!("无效的应用类型: {e}"))?;
+
+    let ptype = provider_type.unwrap_or_else(|| "openai".to_string());
+
+    crate::kimi_config::sync_provider_models_to_kimi(
+        &app_type,
+        &provider_key,
+        &base_url,
+        &ptype,
+        filter.as_deref(),
+    )
+    .map_err(|e| e.to_string())
+}

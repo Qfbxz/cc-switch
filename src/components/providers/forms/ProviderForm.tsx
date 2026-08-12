@@ -51,6 +51,7 @@ import {
   type HermesProviderPreset,
 } from "@/config/hermesProviderPresets";
 import { kimiProviderPresets } from "@/config/kimiProviderPresets";
+import type { KimiProviderPreset } from "@/config/kimiProviderPresets";
 import { OpenCodeFormFields } from "./OpenCodeFormFields";
 import { OpenClawFormFields } from "./OpenClawFormFields";
 import { HermesFormFields } from "./HermesFormFields";
@@ -106,6 +107,7 @@ import {
   useOmoDraftState,
   useOpenclawFormState,
   useHermesFormState,
+  useKimiFormState,
   useCopilotAuth,
   useCodexOauth,
   useXaiOauth,
@@ -121,11 +123,11 @@ import {
   normalizePricingSource,
 } from "./helpers/opencodeFormUtils";
 import { HERMES_DEFAULT_CONFIG } from "./hooks/useHermesFormState";
+import { KIMI_DEFAULT_CONFIG } from "./hooks/useKimiFormState";
 import { resolveManagedAccountId } from "@/lib/authBinding";
 import { useOpenClawLiveProviderIds } from "@/hooks/useOpenClaw";
 import { useHermesLiveProviderIds } from "@/hooks/useHermes";
-
-const KIMI_DEFAULT_CONFIG = JSON.stringify({ base_url: "", api_key: "", model: "" }, null, 2);
+import { KimiFormFields } from "./KimiFormFields";
 
 type PresetEntry = {
   id: string;
@@ -936,6 +938,14 @@ function ProviderFormFull({
     isLoading: isHermesLiveProviderIdsLoading,
   } = useHermesLiveProviderIds(appId === "hermes");
 
+  const kimiForm = useKimiFormState({
+    initialData,
+    appId,
+    providerId,
+    onSettingsConfigChange: (config) => form.setValue("settingsConfig", config),
+    getSettingsConfig: () => form.getValues("settingsConfig"),
+  });
+
   const additiveExistingProviderKeys = useMemo(() => {
     if (appId === "opencode" && !isAnyOmoCategory) {
       return Array.from(
@@ -968,6 +978,10 @@ function ProviderFormFull({
       );
     }
 
+    if (appId === "kimi-desktop" || appId === "kimi-cli") {
+      return Array.from(new Set(kimiForm.existingKimiKeys));
+    }
+
     return [];
   }, [
     appId,
@@ -975,6 +989,7 @@ function ProviderFormFull({
     hermesForm.existingHermesKeys,
     hermesLiveProviderIds,
     isAnyOmoCategory,
+    kimiForm.existingKimiKeys,
     openclawForm.existingOpenclawKeys,
     openclawLiveProviderIds,
     opencodeLiveProviderIds,
@@ -1172,6 +1187,36 @@ function ProviderFormFull({
       }
     }
 
+    if (appId === "kimi-desktop" || appId === "kimi-cli") {
+      if (!kimiForm.kimiProviderKey.trim()) {
+        toast.error(
+          t("kimi.form.providerKeyRequired", {
+            defaultValue: "请填写供应商标识",
+          }),
+        );
+        return;
+      }
+      if (!keyPattern.test(kimiForm.kimiProviderKey)) {
+        toast.error(
+          t("kimi.form.providerKeyInvalid", {
+            defaultValue: "供应商标识只能包含小写字母、数字和连字符",
+          }),
+        );
+        return;
+      }
+      if (
+        !isProviderKeyLocked &&
+        additiveExistingProviderKeys.includes(kimiForm.kimiProviderKey)
+      ) {
+        toast.error(
+          t("kimi.form.providerKeyDuplicate", {
+            defaultValue: "供应商标识已存在",
+          }),
+        );
+        return;
+      }
+    }
+
     // OAuth 未登录：B 类（token 根本不存在，保存了也没法建立）
     const isCopilotProvider =
       presetProviderType === "github_copilot" ||
@@ -1336,6 +1381,21 @@ function ProviderFormFull({
             }),
           );
         }
+      } else if (appId === "kimi-desktop" || appId === "kimi-cli") {
+        if (!kimiForm.kimiBaseUrl.trim()) {
+          issues.push(
+            t("providerForm.endpointRequired", {
+              defaultValue: "非官方供应商请填写 API 端点",
+            }),
+          );
+        }
+        if (!kimiForm.kimiApiKey.trim()) {
+          issues.push(
+            t("providerForm.apiKeyRequired", {
+              defaultValue: "非官方供应商请填写 API Key",
+            }),
+          );
+        }
       }
     }
 
@@ -1479,6 +1539,8 @@ function ProviderFormFull({
       payload.providerKey = openclawForm.openclawProviderKey;
     } else if (appId === "hermes") {
       payload.providerKey = hermesForm.hermesProviderKey;
+    } else if (appId === "kimi-desktop" || appId === "kimi-cli") {
+      payload.providerKey = kimiForm.kimiProviderKey;
     }
 
     if (isAnyOmoCategory && !payload.presetCategory) {
@@ -1758,6 +1820,20 @@ function ProviderFormFull({
     formWebsiteUrl: form.watch("websiteUrl") || "",
   });
 
+  // 使用 API Key 链接 hook (Kimi)
+  const {
+    shouldShowApiKeyLink: shouldShowKimiApiKeyLink,
+    websiteUrl: kimiWebsiteUrl,
+    isPartner: isKimiPartner,
+    partnerPromotionKey: kimiPartnerPromotionKey,
+  } = useApiKeyLink({
+    appId: appId === "kimi-desktop" || appId === "kimi-cli" ? appId : "kimi-cli",
+    category,
+    selectedPresetId,
+    presetEntries,
+    formWebsiteUrl: form.watch("websiteUrl") || "",
+  });
+
   // 使用端点测速候选 hook
   const speedTestEndpoints = useSpeedTestEndpoints({
     appId,
@@ -1797,6 +1873,9 @@ function ProviderFormFull({
       }
       if (appId === "hermes") {
         hermesForm.resetHermesState();
+      }
+      if (appId === "kimi-desktop" || appId === "kimi-cli") {
+        kimiForm.resetKimiState();
       }
       return;
     }
@@ -1915,6 +1994,23 @@ function ProviderFormFull({
       const config = preset.settingsConfig;
 
       hermesForm.resetHermesState(config);
+
+      form.reset({
+        name: preset.nameKey ? t(preset.nameKey) : preset.name,
+        websiteUrl: preset.websiteUrl ?? "",
+        settingsConfig: JSON.stringify(config, null, 2),
+        icon: preset.icon ?? "",
+        iconColor: preset.iconColor ?? "",
+      });
+      return;
+    }
+
+    // Kimi preset handling
+    if (appId === "kimi-desktop" || appId === "kimi-cli") {
+      const preset = entry.preset as KimiProviderPreset;
+      const config = preset.settingsConfig;
+
+      kimiForm.resetKimiState(config);
 
       form.reset({
         name: preset.nameKey ? t(preset.nameKey) : preset.name,
@@ -2190,6 +2286,82 @@ function ProviderFormFull({
                       </p>
                     )}
                 </div>
+              ) : appId === "kimi-desktop" || appId === "kimi-cli" ? (
+                <div className="space-y-2">
+                  <Label htmlFor="kimi-key">
+                    {t("kimi.form.providerKey", {
+                      defaultValue: "供应商标识",
+                    })}
+                    <span className="text-destructive ml-1">*</span>
+                  </Label>
+                  <Input
+                    id="kimi-key"
+                    value={kimiForm.kimiProviderKey}
+                    onChange={(e) =>
+                      kimiForm.setKimiProviderKey(
+                        e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, ""),
+                      )
+                    }
+                    placeholder={t("kimi.form.providerKeyPlaceholder", {
+                      defaultValue: "my-provider",
+                    })}
+                    disabled={isProviderKeyLocked || isProviderKeyLockStateLoading}
+                    className={
+                      (additiveExistingProviderKeys.includes(
+                        kimiForm.kimiProviderKey,
+                      ) &&
+                        !isProviderKeyLocked) ||
+                      (kimiForm.kimiProviderKey.trim() !== "" &&
+                        !/^[a-z0-9]+(-[a-z0-9]+)*$/.test(
+                          kimiForm.kimiProviderKey,
+                        ))
+                        ? "border-destructive"
+                        : ""
+                    }
+                  />
+                  {additiveExistingProviderKeys.includes(
+                    kimiForm.kimiProviderKey,
+                  ) &&
+                    !isProviderKeyLocked && (
+                      <p className="text-xs text-destructive">
+                        {t("kimi.form.providerKeyDuplicate", {
+                          defaultValue: "供应商标识已存在",
+                        })}
+                      </p>
+                    )}
+                  {kimiForm.kimiProviderKey.trim() !== "" &&
+                    !/^[a-z0-9]+(-[a-z0-9]+)*$/.test(
+                      kimiForm.kimiProviderKey,
+                    ) && (
+                      <p className="text-xs text-destructive">
+                        {t("kimi.form.providerKeyInvalid", {
+                          defaultValue:
+                            "供应商标识只能包含小写字母、数字和连字符",
+                        })}
+                      </p>
+                    )}
+                  {!(
+                    additiveExistingProviderKeys.includes(
+                      kimiForm.kimiProviderKey,
+                    ) && !isProviderKeyLocked
+                  ) &&
+                    (kimiForm.kimiProviderKey.trim() === "" ||
+                      /^[a-z0-9]+(-[a-z0-9]+)*$/.test(
+                        kimiForm.kimiProviderKey,
+                      )) && (
+                      <p className="text-xs text-muted-foreground">
+                        {isProviderKeyLocked
+                          ? t("kimi.form.providerKeyLockedHint", {
+                              defaultValue:
+                                "该供应商已添加到应用配置中，供应商标识不可修改",
+                            })
+                          : t("kimi.form.providerKeyHint", {
+                              defaultValue:
+                                "小写字母、数字和连字符，用作配置中的供应商标识。",
+                            })}
+                      </p>
+                    )}
+                </div>
               ) : undefined
             }
           />
@@ -2458,6 +2630,28 @@ function ProviderFormFull({
             />
           )}
 
+          {/* Kimi 专属字段 */}
+          {(appId === "kimi-desktop" || appId === "kimi-cli") && (
+            <KimiFormFields
+              appId={appId}
+              baseUrl={kimiForm.kimiBaseUrl}
+              onBaseUrlChange={kimiForm.handleKimiBaseUrlChange}
+              apiKey={kimiForm.kimiApiKey}
+              onApiKeyChange={kimiForm.handleKimiApiKeyChange}
+              wireApi={kimiForm.kimiWireApi}
+              onWireApiChange={kimiForm.handleKimiWireApiChange}
+              modelMappings={kimiForm.kimiModelMappings}
+              onModelMappingsChange={kimiForm.handleKimiModelMappingsChange}
+              advanced={kimiForm.kimiAdvanced}
+              onAdvancedChange={kimiForm.handleKimiAdvancedChange}
+              category={category}
+              shouldShowApiKeyLink={shouldShowKimiApiKeyLink}
+              websiteUrl={kimiWebsiteUrl}
+              isPartner={isKimiPartner}
+              partnerPromotionKey={kimiPartnerPromotionKey}
+            />
+          )}
+
           {/* 配置编辑器：Codex、Claude、Gemini 分别使用不同的编辑器 */}
           {appId === "codex" ? (
             <>
@@ -2546,7 +2740,10 @@ function ProviderFormFull({
               </div>
               {settingsConfigErrorField}
             </>
-          ) : appId === "openclaw" || appId === "hermes" ? (
+          ) : appId === "openclaw" ||
+            appId === "hermes" ||
+            appId === "kimi-desktop" ||
+            appId === "kimi-cli" ? (
             <>
               <div className="space-y-2">
                 <Label htmlFor="settingsConfig">
@@ -2562,7 +2759,13 @@ function ProviderFormFull({
   "base_url": "https://api.example.com/v1",
   "api_key": ""
 }`
-                      : `{
+                      : appId === "kimi-desktop" || appId === "kimi-cli"
+                        ? `{
+  "base_url": "https://api.example.com/v1",
+  "api_key": "your-api-key-here",
+  "model": "kimi-k2.6"
+}`
+                        : `{
   "baseUrl": "https://api.example.com/v1",
   "apiKey": "your-api-key-here",
   "api": "openai-completions",

@@ -453,7 +453,6 @@ impl AppType {
         matches!(
             self,
             AppType::OpenCode | AppType::OpenClaw | AppType::Hermes
-                | AppType::KimiDesktop | AppType::KimiCli
         )
     }
 

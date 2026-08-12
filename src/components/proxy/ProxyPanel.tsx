@@ -275,19 +275,35 @@ export function ProxyPanel({
                   })}
                 </p>
                 <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
-                  {(["claude", "codex", "gemini", "grokbuild", "opencode", "openclaw", "hermes", "kimi-desktop", "kimi-cli"] as const).map(
-                    (appType) => {
+                  {((
+                    [
+                      "claude",
+                      "codex",
+                      "gemini",
+                      "grokbuild",
+                      "kimi-desktop",
+                      "kimi-cli",
+                    ] as const
+                  )).map((appType) => {
                       const isEnabled =
                         takeoverStatus?.[
                           appType as keyof typeof takeoverStatus
                         ] ?? false;
+                      const appLabel: Record<string, string> = {
+                        claude: "Claude",
+                        codex: "Codex",
+                        gemini: "Gemini",
+                        grokbuild: "Grok Build",
+                        "kimi-desktop": "Kimi 桌面版",
+                        "kimi-cli": "Kimi CLI",
+                      };
                       return (
                         <div
                           key={appType}
                           className="flex items-center justify-between rounded-md border border-primary/20 bg-background/60 px-3 py-2"
                         >
-                          <span className="text-sm font-medium capitalize">
-                            {appType === "grokbuild" ? "Grok Build" : appType}
+                          <span className="text-sm font-medium">
+                            {appLabel[appType] ?? appType}
                           </span>
                           <Switch
                             checked={isEnabled}

@@ -119,6 +119,22 @@ pub async fn handle_models() -> Result<Json<Value>, ProxyError> {
 /// Claude 处理器包含独特的格式转换逻辑：
 /// - 过去用于 OpenRouter 的 OpenAI Chat Completions 兼容接口（Anthropic ↔ OpenAI 转换）
 /// - 现在 OpenRouter 已推出 Claude Code 兼容接口，默认不再启用该转换（逻辑保留以备回退）
+/// Kimi CLI 的 messages 入口（cc-switch type=anthropic 时走此路由）
+pub async fn handle_kimi_cli_messages(
+    State(state): State<ProxyState>,
+    request: axum::extract::Request,
+) -> Result<axum::response::Response, ProxyError> {
+    handle_messages_for_app(state, request, AppType::KimiCli, "Kimi CLI", "kimi-cli", Some("/kimi-cli")).await
+}
+
+/// Kimi Desktop 的 messages 入口
+pub async fn handle_kimi_desktop_messages(
+    State(state): State<ProxyState>,
+    request: axum::extract::Request,
+) -> Result<axum::response::Response, ProxyError> {
+    handle_messages_for_app(state, request, AppType::KimiDesktop, "Kimi Desktop", "kimi-desktop", Some("/kimi-desktop")).await
+}
+
 pub async fn handle_messages(
     State(state): State<ProxyState>,
     request: axum::extract::Request,
@@ -652,6 +668,12 @@ fn endpoint_with_query(uri: &axum::http::Uri, endpoint: &str) -> String {
     }
 }
 
+/// 把完整的 `chat.completion` 响应拆成 OpenAI 流式 `chat.completion.chunk` SSE 序列。
+///
+/// Kimi Desktop/CLI 发送 `stream: true` 请求，代理强制上游 `stream: false` 得到完整
+/// Anthropic 响应，转成 `chat.completion` 后需要再拆成 chunk 序列返回给客户端。
+/// 客户端解析流式响应时读取 `choices[0].delta`，直接发 `chat.completion` 格式
+/// （`choices[0].message`）会导致 delta 为空 → 无内容。
 /// Codex 客户端（尤其 Desktop 登录态）可能对请求体启用 zstd 压缩，使得后续
 /// `serde_json::from_slice` 直接解析失败。这里在解析前解压，并剥掉已失真的实体头
 /// （content-encoding / content-length / transfer-encoding）——转发层会基于解压后的
@@ -704,6 +726,40 @@ pub async fn handle_chat_completions(
     State(state): State<ProxyState>,
     request: axum::extract::Request,
 ) -> Result<axum::response::Response, ProxyError> {
+    handle_chat_completions_for_app(State(state), request, AppType::Codex, "Codex", "codex").await
+}
+
+/// Kimi Desktop 的 chat completions 入口。
+pub async fn handle_kimi_desktop_chat_completions(
+    State(state): State<ProxyState>,
+    request: axum::extract::Request,
+) -> Result<axum::response::Response, ProxyError> {
+    handle_chat_completions_for_app(State(state), request, AppType::KimiDesktop, "Kimi Desktop", "kimi-desktop").await
+}
+
+/// Kimi CLI 的 chat completions 入口。
+pub async fn handle_kimi_cli_chat_completions(
+    State(state): State<ProxyState>,
+    request: axum::extract::Request,
+) -> Result<axum::response::Response, ProxyError> {
+    handle_chat_completions_for_app(State(state), request, AppType::KimiCli, "Kimi CLI", "kimi-cli").await
+}
+
+/// 旧入口（兼容），默认当 desktop。
+pub async fn handle_kimi_chat_completions(
+    State(state): State<ProxyState>,
+    request: axum::extract::Request,
+) -> Result<axum::response::Response, ProxyError> {
+    handle_kimi_desktop_chat_completions(State(state), request).await
+}
+
+async fn handle_chat_completions_for_app(
+    State(state): State<ProxyState>,
+    request: axum::extract::Request,
+    app_type: AppType,
+    tag: &'static str,
+    app_type_str: &'static str,
+) -> Result<axum::response::Response, ProxyError> {
     let (parts, req_body) = request.into_parts();
     let method = parts.method.clone();
     let uri = parts.uri;
@@ -719,7 +775,7 @@ pub async fn handle_chat_completions(
         .map_err(|e| ProxyError::Internal(format!("Failed to parse request body: {e}")))?;
 
     let mut ctx =
-        RequestContext::new(&state, &body, &headers, AppType::Codex, "Codex", "codex").await?;
+        RequestContext::new(&state, &body, &headers, app_type.clone(), tag, app_type_str).await?;
     let endpoint = endpoint_with_query(&uri, "/chat/completions");
 
     let is_stream = body
@@ -730,7 +786,7 @@ pub async fn handle_chat_completions(
     let forwarder = ctx.create_forwarder(&state);
     let mut result = match forwarder
         .forward_with_retry(
-            &AppType::Codex,
+            &app_type,
             method,
             &endpoint,
             body,
@@ -755,6 +811,54 @@ pub async fn handle_chat_completions(
     ctx.provider = result.provider;
     let response = result.response;
 
+    // Kimi Desktop/CLI + anthropic wire_api：实时把上游 Anthropic SSE 转成 OpenAI Chat SSE。
+    let response = if matches!(ctx.app_type, crate::app_config::AppType::KimiDesktop | crate::app_config::AppType::KimiCli)
+        && super::providers::is_anthropic_wire_api_for_kimi(&ctx.provider)
+    {
+        let client_wants_stream = is_stream;
+        if client_wants_stream {
+            // 流式模式：实时转换 Anthropic SSE → OpenAI Chat SSE
+            log::info!("[Kimi-Debug] 流式转换 Anthropic SSE → OpenAI Chat SSE");
+            super::hyper_client::ProxyResponse::stream_anthropic_sse_to_openai_chat_sse(
+                response,
+                chrono::Utc::now().timestamp_millis(),
+                ctx.outbound_model.clone().unwrap_or_else(|| ctx.request_model.clone()),
+            )
+        } else {
+            // 非流式模式：缓冲完整响应后转换
+            match response.into_buffered().await {
+                Ok((status, headers, body)) => {
+                    let converted = serde_json::from_slice::<serde_json::Value>(&body)
+                        .ok()
+                        .filter(|b| b.get("type").and_then(|v| v.as_str()) == Some("message")
+                            || b.get("content").map(|c| c.is_array()).unwrap_or(false))
+                        .and_then(|anthropic_body| {
+                            super::providers::transform::anthropic_response_to_chat_response(anthropic_body).ok()
+                        });
+                    if let Some(chat_body) = converted {
+                        log::info!("[Kimi-Debug] anthropic → OpenAI 转换成功 (stream=false)");
+                        super::hyper_client::ProxyResponse::buffered(
+                            status, headers,
+                            serde_json::to_vec(&chat_body).unwrap_or_default().into(),
+                        )
+                    } else {
+                        super::hyper_client::ProxyResponse::buffered(status, headers, body)
+                    }
+                }
+                Err(_) => {
+                    log::warn!("[Kimi-Debug] into_buffered 失败，透传响应");
+                    super::hyper_client::ProxyResponse::buffered(
+                        http::StatusCode::BAD_GATEWAY,
+                        http::HeaderMap::new(),
+                        bytes::Bytes::from_static(b"{\"error\":\"response conversion failed\"}"),
+                    )
+                }
+            }
+        }
+    } else {
+        response
+    };
+
     process_response(
         response,
         &ctx,
@@ -771,6 +875,22 @@ pub async fn handle_responses(
     request: axum::extract::Request,
 ) -> Result<axum::response::Response, ProxyError> {
     handle_responses_for_app(state, request, AppType::Codex, "Codex", "codex").await
+}
+
+/// Kimi CLI 的 responses 入口（cc-switch type=responses 时走此路由）
+pub async fn handle_kimi_cli_responses(
+    State(state): State<ProxyState>,
+    request: axum::extract::Request,
+) -> Result<axum::response::Response, ProxyError> {
+    handle_responses_for_app(state, request, AppType::KimiCli, "Kimi CLI", "kimi-cli").await
+}
+
+/// Kimi Desktop 的 responses 入口
+pub async fn handle_kimi_desktop_responses(
+    State(state): State<ProxyState>,
+    request: axum::extract::Request,
+) -> Result<axum::response::Response, ProxyError> {
+    handle_responses_for_app(state, request, AppType::KimiDesktop, "Kimi Desktop", "kimi-desktop").await
 }
 
 pub async fn handle_grokbuild_responses(
@@ -2657,6 +2777,276 @@ async fn log_usage(
     ) {
         log::warn!("[USG-001] 记录使用量失败: {e}");
     }
+}
+
+// ===== Kimi 搜索/抓取接管（Bocha）=====
+//
+// Kimi Desktop/CLI 的 daimon 会调用 moonshot_search / moonshot_fetch 服务，
+// 原本指向 agent-gw.kimi.com（官方额度用完即失败）。这里接管：
+//   /kimi-desktop/v1/search, /kimi-cli/v1/search → Bocha web-search
+//   /kimi-desktop/v1/fetch,  /kimi-cli/v1/fetch  → Bocha aibox-reader (TODO)
+//
+// 请求格式（daimon 发来）：{ query, count?, freshness?, ... }
+// 响应格式（返回给 daimon，兼容 Moonshot search 响应）：
+//   { search_id, query, results: [{ title, url, snippet, content }], no_results }
+
+/// 读取 Bocha 配置；未配置或未启用时返回 None（handler 会返回 503）。
+fn bocha_config_or_503() -> Result<crate::settings::BochaSearchSettings, ProxyError> {
+    match crate::settings::get_bocha_search_settings() {
+        Some(cfg) if cfg.is_active() => Ok(cfg),
+        _ => Err(ProxyError::ConfigError(
+            "Bocha 搜索未启用或未配置 API key".to_string(),
+        )),
+    }
+}
+
+/// Moonshot search 请求体（daimon 发来）。
+#[derive(serde::Deserialize)]
+struct MoonshotSearchRequest {
+    #[serde(default)]
+    query: String,
+    #[serde(default)]
+    count: Option<u32>,
+    #[serde(default)]
+    freshness: Option<String>,
+    #[serde(default)]
+    start: Option<u32>,
+}
+
+/// Bocha web-search 请求体。
+#[derive(serde::Serialize)]
+struct BochaSearchRequest<'a> {
+    query: &'a str,
+    count: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    freshness: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    start: Option<u32>,
+    /// 返回摘要字段（让结果更有信息量）
+    summary: bool,
+}
+
+/// Kimi Desktop 搜索入口。
+pub async fn handle_kimi_desktop_search(
+    request: axum::extract::Request,
+) -> Result<axum::response::Response, ProxyError> {
+    handle_kimi_search(request).await
+}
+
+/// Kimi CLI 搜索入口。
+pub async fn handle_kimi_cli_search(
+    request: axum::extract::Request,
+) -> Result<axum::response::Response, ProxyError> {
+    handle_kimi_search(request).await
+}
+
+async fn handle_kimi_search(
+    request: axum::extract::Request,
+) -> Result<axum::response::Response, ProxyError> {
+    let cfg = bocha_config_or_503()?;
+    let (_parts, body) = request.into_parts();
+    let bytes = axum::body::to_bytes(body, 1024 * 1024)
+        .await
+        .map_err(|e| ProxyError::Internal(format!("读取搜索请求体失败: {e}")))?;
+    let req: MoonshotSearchRequest = serde_json::from_slice(&bytes)
+        .map_err(|e| ProxyError::Internal(format!("解析搜索请求体失败: {e}")))?;
+
+    if req.query.trim().is_empty() {
+        return Ok(bocha_json_response(400, &serde_json::json!({
+            "error": "missing query"
+        })));
+    }
+
+    let count = req.count.unwrap_or(5).clamp(1, 10);
+    let bocha_req = BochaSearchRequest {
+        query: &req.query,
+        count,
+        freshness: req.freshness.as_deref(),
+        start: req.start,
+        summary: true,
+    };
+
+    log::info!(
+        "[Kimi-Search] query={:?} count={} → Bocha",
+        req.query,
+        count
+    );
+
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(30))
+        .build()
+        .map_err(|e| ProxyError::Internal(format!("构建 HTTP 客户端失败: {e}")))?;
+
+    let resp = client
+        .post(&cfg.search_url)
+        .header("Authorization", format!("Bearer {}", cfg.api_key))
+        .header("Content-Type", "application/json")
+        .json(&bocha_req)
+        .send()
+        .await
+        .map_err(|e| ProxyError::ForwardFailed(format!("Bocha 请求失败: {e}")))?;
+
+    let status = resp.status();
+    let resp_text = resp
+        .text()
+        .await
+        .map_err(|e| ProxyError::Internal(format!("读取 Bocha 响应失败: {e}")))?;
+
+    if !status.is_success() {
+        log::warn!("[Kimi-Search] Bocha ← {} body={}", status, &resp_text[..resp_text.len().min(300)]);
+        return Ok(bocha_json_response(
+            status.as_u16(),
+            &serde_json::json!({ "error": { "message": format!("Bocha {}: {}", status.as_u16(), resp_text) } }),
+        ));
+    }
+
+    // 转换 Bocha → Moonshot search 响应
+    let moonshot_resp = bocha_to_moonshot_search(&resp_text, &req.query);
+    log::info!(
+        "[Kimi-Search] Bocha ← 200, 返回 {} 条结果",
+        moonshot_resp["results"].as_array().map(|a| a.len()).unwrap_or(0)
+    );
+    Ok(bocha_json_response(200, &moonshot_resp))
+}
+
+/// Bocha 搜索响应 → Moonshot search 响应格式。
+fn bocha_to_moonshot_search(bocha_text: &str, query: &str) -> serde_json::Value {
+    let bocha: serde_json::Value = serde_json::from_str(bocha_text).unwrap_or(serde_json::json!({}));
+    let web_pages = bocha
+        .get("data")
+        .and_then(|d| d.get("webPages"))
+        .and_then(|w| w.get("value"))
+        .and_then(|v| v.as_array());
+    let results: Vec<serde_json::Value> = web_pages
+        .map(|arr| {
+            arr.iter()
+                .map(|r| {
+                    serde_json::json!({
+                        "title": r.get("name").or_else(|| r.get("title")).and_then(|v| v.as_str()).unwrap_or(""),
+                        "url": r.get("url").or_else(|| r.get("link")).and_then(|v| v.as_str()).unwrap_or(""),
+                        "snippet": r.get("summary").or_else(|| r.get("snippet")).or_else(|| r.get("description")).and_then(|v| v.as_str()).unwrap_or(""),
+                        "content": r.get("summary").or_else(|| r.get("snippet")).or_else(|| r.get("description")).and_then(|v| v.as_str()).unwrap_or(""),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    serde_json::json!({
+        "search_id": format!("cc-switch-{}", chrono::Utc::now().timestamp_millis()),
+        "query": query,
+        "results": results,
+        "no_results": results.is_empty(),
+    })
+}
+
+/// Kimi Desktop 抓取入口（占位，后续接 Bocha reader）。
+pub async fn handle_kimi_desktop_fetch(
+    request: axum::extract::Request,
+) -> Result<axum::response::Response, ProxyError> {
+    handle_kimi_fetch(request).await
+}
+
+/// Kimi CLI 抓取入口。
+pub async fn handle_kimi_cli_fetch(
+    request: axum::extract::Request,
+) -> Result<axum::response::Response, ProxyError> {
+    handle_kimi_fetch(request).await
+}
+
+async fn handle_kimi_fetch(
+    request: axum::extract::Request,
+) -> Result<axum::response::Response, ProxyError> {
+    let cfg = bocha_config_or_503()?;
+    let (_parts, body) = request.into_parts();
+    let bytes = axum::body::to_bytes(body, 1024 * 1024)
+        .await
+        .map_err(|e| ProxyError::Internal(format!("读取抓取请求体失败: {e}")))?;
+
+    // moonshot_fetch 请求格式：{ url } 或 { urls: [...] }
+    let req: serde_json::Value = serde_json::from_slice(&bytes)
+        .map_err(|e| ProxyError::Internal(format!("解析抓取请求体失败: {e}")))?;
+    let target_url = req
+        .get("url")
+        .and_then(|v| v.as_str())
+        .or_else(|| {
+            req.get("urls")
+                .and_then(|v| v.as_array())
+                .and_then(|arr| arr.first())
+                .and_then(|v| v.as_str())
+        })
+        .unwrap_or("");
+
+    if target_url.is_empty() {
+        return Ok(bocha_json_response(400, &serde_json::json!({ "error": "missing url" })));
+    }
+
+    log::info!("[Kimi-Fetch] url={:?} → Bocha reader", target_url);
+
+    // Bocha aibox-reader 请求格式：{ url, summary?: bool }
+    let bocha_req = serde_json::json!({ "url": target_url, "summary": true });
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(30))
+        .build()
+        .map_err(|e| ProxyError::Internal(format!("构建 HTTP 客户端失败: {e}")))?;
+    let resp = client
+        .post(&cfg.fetch_url)
+        .header("Authorization", format!("Bearer {}", cfg.api_key))
+        .header("Content-Type", "application/json")
+        .json(&bocha_req)
+        .send()
+        .await
+        .map_err(|e| ProxyError::ForwardFailed(format!("Bocha reader 请求失败: {e}")))?;
+
+    let status = resp.status();
+    let resp_text = resp
+        .text()
+        .await
+        .map_err(|e| ProxyError::Internal(format!("读取 Bocha reader 响应失败: {e}")))?;
+    if !status.is_success() {
+        log::warn!("[Kimi-Fetch] Bocha ← {} body={}", status, &resp_text[..resp_text.len().min(300)]);
+        return Ok(bocha_json_response(
+            status.as_u16(),
+            &serde_json::json!({ "error": { "message": format!("Bocha reader {}: {}", status.as_u16(), resp_text) } }),
+        ));
+    }
+
+    // 转换 Bocha reader → Moonshot fetch 响应
+    let moonshot_resp = bocha_to_moonshot_fetch(&resp_text, target_url);
+    Ok(bocha_json_response(200, &moonshot_resp))
+}
+
+/// Bocha reader 响应 → Moonshot fetch 响应格式。
+fn bocha_to_moonshot_fetch(bocha_text: &str, url: &str) -> serde_json::Value {
+    let bocha: serde_json::Value = serde_json::from_str(bocha_text).unwrap_or(serde_json::json!({}));
+    let data = bocha.get("data").unwrap_or(&bocha);
+    let content = data
+        .get("content")
+        .or_else(|| data.get("markdown"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    let title = data.get("title").and_then(|v| v.as_str()).unwrap_or("");
+    serde_json::json!({
+        "url": url,
+        "title": title,
+        "content": content,
+        "status": "ok",
+    })
+}
+
+/// 构造 JSON 响应。
+fn bocha_json_response(status: u16, body: &serde_json::Value) -> axum::response::Response {
+    let status = http::StatusCode::from_u16(status).unwrap_or(http::StatusCode::INTERNAL_SERVER_ERROR);
+    axum::response::Response::builder()
+        .status(status)
+        .header("Content-Type", "application/json; charset=utf-8")
+        .header("Cache-Control", "no-cache")
+        .body(axum::body::Body::from(body.to_string()))
+        .unwrap_or_else(|_| {
+            axum::response::Response::builder()
+                .status(http::StatusCode::INTERNAL_SERVER_ERROR)
+                .body(axum::body::Body::from("{}"))
+                .unwrap()
+        })
 }
 
 #[cfg(test)]

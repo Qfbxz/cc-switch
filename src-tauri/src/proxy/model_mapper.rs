@@ -14,6 +14,9 @@ pub struct ModelMapping {
     pub fable_model: Option<String>,
     pub subagent_model: Option<String>,
     pub default_model: Option<String>,
+    /// 自定义模型映射（Kimi Desktop/CLI 等用 model_mappings 字段配置）。
+    /// 精确匹配原始模型名 → 目标模型名，优先级最高。
+    pub custom_mappings: std::collections::BTreeMap<String, String>,
 }
 
 impl ModelMapping {
@@ -52,6 +55,17 @@ impl ModelMapping {
                 .and_then(|v| v.as_str())
                 .filter(|s| !s.is_empty())
                 .map(String::from),
+            custom_mappings: {
+                let mut m = std::collections::BTreeMap::new();
+                if let Some(mm) = provider.settings_config.get("model_mappings").and_then(|v| v.as_object()) {
+                    for (k, v) in mm {
+                        if let Some(target) = v.as_str().filter(|s| !s.is_empty()) {
+                            m.insert(k.clone(), target.to_string());
+                        }
+                    }
+                }
+                m
+            },
         }
     }
 
@@ -63,10 +77,17 @@ impl ModelMapping {
             || self.fable_model.is_some()
             || self.subagent_model.is_some()
             || self.default_model.is_some()
+            || !self.custom_mappings.is_empty()
     }
 
     /// 根据原始模型名称获取映射后的模型
     pub fn map_model(&self, original_model: &str) -> String {
+        // 0. 自定义精确匹配（model_mappings 字段，Kimi Desktop/CLI 用）
+        // 优先级最高：用户显式配置的映射
+        if let Some(target) = self.custom_mappings.get(original_model) {
+            return target.clone();
+        }
+
         let model_lower = original_model.to_lowercase();
 
         // 1. 按模型类型匹配
@@ -120,17 +141,31 @@ pub fn apply_model_mapping(
     mut body: Value,
     provider: &Provider,
 ) -> (Value, Option<String>, Option<String>) {
+    let original_model = body.get("model").and_then(|m| m.as_str()).map(String::from);
+
+    // cc-switch / apitrans 代理入口发来的 model 是 "auto"，
+    // 替换成当前供应商 settingsConfig 里的默认 model（如 deepseek-v4-flash）。
+    if original_model.as_deref() == Some("auto") {
+        if let Some(default_model) = provider
+            .settings_config
+            .get("model")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty())
+        {
+            log::debug!("[ModelMapper] auto → {default_model}（供应商默认模型）");
+            body["model"] = serde_json::json!(default_model);
+            return (body, Some("auto".to_string()), Some(default_model.to_string()));
+        }
+    }
+
     let mapping = ModelMapping::from_provider(provider);
 
     // 如果没有配置映射，直接返回
     if !mapping.has_mapping() {
-        let original = body.get("model").and_then(|m| m.as_str()).map(String::from);
-        return (body, original, None);
+        return (body, original_model, None);
     }
 
     // 提取原始模型名
-    let original_model = body.get("model").and_then(|m| m.as_str()).map(String::from);
-
     if let Some(ref original) = original_model {
         let mapped = mapping.map_model(original);
 

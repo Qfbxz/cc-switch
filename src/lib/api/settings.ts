@@ -3,6 +3,7 @@ import type {
   Settings,
   WebDavSyncSettings,
   S3SyncSettings,
+  BochaSearchSettings,
   RemoteSnapshotInfo,
 } from "@/types";
 import type { AppId } from "./types";
@@ -17,6 +18,13 @@ export interface ConfigTransferResult {
 export interface WebDavTestResult {
   success: boolean;
   message?: string;
+}
+
+export interface BochaTestResult {
+  ok: boolean;
+  status: number;
+  message: string;
+  result_count?: number;
 }
 
 export interface CodexUnifyHistoryRestoreResult {
@@ -298,6 +306,19 @@ export const settingsApi = {
 
   async setLogConfig(config: LogConfig): Promise<boolean> {
     return await invoke("set_log_config", { config });
+  },
+
+  // ===== Bocha 搜索（Kimi Desktop/CLI 搜索接管）=====
+  async getBochaSearch(): Promise<BochaSearchSettings | null> {
+    return await invoke("get_bocha_search_settings");
+  },
+
+  async saveBochaSearch(settings: BochaSearchSettings | null): Promise<boolean> {
+    return await invoke("save_bocha_search_settings", { settings });
+  },
+
+  async testBochaSearch(): Promise<BochaTestResult> {
+    return await invoke("test_bocha_search");
   },
 };
 

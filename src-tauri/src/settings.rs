@@ -149,6 +149,50 @@ impl Default for WebDavSyncSettings {
     }
 }
 
+/// Bocha 搜索设置（Kimi Desktop/CLI 的 moonshot_search/fetch 接管）
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BochaSearchSettings {
+    /// 是否启用 Bocha 搜索接管（关闭则 /search /fetch 返回 503）
+    #[serde(default)]
+    pub enabled: bool,
+    /// Bocha API key（sk-xxx）
+    #[serde(default)]
+    pub api_key: String,
+    /// Bocha 搜索 API 地址（默认 https://api.bochaai.com/v1/web-search）
+    #[serde(default = "default_bocha_search_url")]
+    pub search_url: String,
+    /// Bocha 抓取/Reader API 地址（默认 https://api.bochaai.com/v1/aibox-reader，可选）
+    #[serde(default = "default_bocha_fetch_url")]
+    pub fetch_url: String,
+}
+
+fn default_bocha_search_url() -> String {
+    "https://api.bochaai.com/v1/web-search".to_string()
+}
+
+fn default_bocha_fetch_url() -> String {
+    "https://api.bochaai.com/v1/aibox-reader".to_string()
+}
+
+impl Default for BochaSearchSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            api_key: String::new(),
+            search_url: default_bocha_search_url(),
+            fetch_url: default_bocha_fetch_url(),
+        }
+    }
+}
+
+impl BochaSearchSettings {
+    /// 配置启用且 key 非空时才真正生效
+    pub fn is_active(&self) -> bool {
+        self.enabled && !self.api_key.trim().is_empty()
+    }
+}
+
 impl WebDavSyncSettings {
     pub fn validate(&self) -> Result<(), crate::error::AppError> {
         if self.base_url.trim().is_empty() {
@@ -473,6 +517,10 @@ pub struct AppSettings {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub webdav_sync: Option<WebDavSyncSettings>,
 
+    // ===== Bocha 搜索设置（Kimi Desktop/CLI 的 moonshot_search/fetch 接管）=====
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bocha_search: Option<BochaSearchSettings>,
+
     // ===== S3 同步设置 =====
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub s3_sync: Option<S3SyncSettings>,
@@ -560,6 +608,7 @@ impl Default for AppSettings {
             skill_sync_method: SyncMethod::default(),
             skill_storage_location: SkillStorageLocation::default(),
             webdav_sync: None,
+            bocha_search: None,
             s3_sync: None,
             webdav_backup: None,
             backup_interval_hours: None,
@@ -1168,6 +1217,18 @@ pub fn get_s3_sync_settings() -> Option<S3SyncSettings> {
 pub fn set_s3_sync_settings(settings: Option<S3SyncSettings>) -> Result<(), AppError> {
     mutate_settings(|current| {
         current.s3_sync = settings;
+    })
+}
+
+// ===== Bocha 搜索设置管理函数 =====
+
+pub fn get_bocha_search_settings() -> Option<BochaSearchSettings> {
+    settings_store().read().ok()?.bocha_search.clone()
+}
+
+pub fn set_bocha_search_settings(settings: Option<BochaSearchSettings>) -> Result<(), AppError> {
+    mutate_settings(|current| {
+        current.bocha_search = settings;
     })
 }
 

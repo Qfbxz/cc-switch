@@ -1656,4 +1656,16 @@ base_url = "https://cc-api.pipellm.ai/v1"`,
     endpointCandidates: ["https://api.therouter.ai/v1"],
     category: "aggregator",
   },
+  {
+    name: "LM Studio",
+    websiteUrl: "https://lmstudio.ai",
+    auth: generateThirdPartyAuth(""),
+    config: generateThirdPartyConfig(
+      "lmstudio",
+      "http://localhost:1234/v1",
+      "lmstudio-default",
+    ),
+    endpointCandidates: ["http://localhost:1234/v1"],
+    category: "third_party",
+  },
 ];

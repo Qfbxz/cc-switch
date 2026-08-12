@@ -469,6 +469,19 @@ export const geminiProviderPresets: GeminiProviderPreset[] = [
     endpointCandidates: ["https://api.therouter.ai"],
   },
   {
+    name: "LM Studio",
+    websiteUrl: "https://lmstudio.ai",
+    settingsConfig: {
+      env: {
+        GOOGLE_GEMINI_BASE_URL: "http://localhost:1234/v1",
+        GEMINI_MODEL: "lmstudio-default",
+      },
+    },
+    model: "lmstudio-default",
+    description: "本地 LM Studio (OpenAI 兼容端点)",
+    category: "third_party",
+  },
+  {
     name: "自定义",
     websiteUrl: "",
     settingsConfig: {

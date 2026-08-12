@@ -310,6 +310,14 @@ export interface WebDavSyncSettings {
   status?: WebDavSyncStatus;
 }
 
+// Bocha 搜索配置（Kimi Desktop/CLI 的 moonshot_search/fetch 接管）
+export interface BochaSearchSettings {
+  enabled?: boolean;
+  apiKey?: string;
+  searchUrl?: string;
+  fetchUrl?: string;
+}
+
 // S3 同步配置
 export interface S3SyncSettings {
   enabled?: boolean;
@@ -426,6 +434,9 @@ export interface Settings {
 
   // ===== WebDAV v2 同步设置 =====
   webdavSync?: WebDavSyncSettings;
+
+  // ===== Bocha 搜索设置（Kimi Desktop/CLI 搜索接管）=====
+  bochaSearch?: BochaSearchSettings;
 
   // ===== S3 同步设置 =====
   s3Sync?: S3SyncSettings;

@@ -47,8 +47,8 @@ const APP_ICON_NAME: Record<AppId, string> = {
   opencode: "opencode",
   openclaw: "openclaw",
   hermes: "hermes",
-  "kimi-desktop": "kimi",
-  "kimi-cli": "kimi",
+  "kimi-desktop": "kimi-desktop",
+  "kimi-cli": "kimi-cli",
 };
 
 const APP_DISPLAY_NAME: Record<AppId, string> = {

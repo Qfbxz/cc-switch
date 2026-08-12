@@ -278,6 +278,34 @@ pub fn get_adapter_for_provider_type(provider_type: &ProviderType) -> Box<dyn Pr
     }
 }
 
+/// 检测 Kimi 供应商是否用 anthropic 协议。
+/// Kimi 的 settingsConfig 是扁平结构（wire_api 在顶层）。
+pub fn is_anthropic_wire_api_for_kimi(provider: &Provider) -> bool {
+    fn is_anthropic(value: &str) -> bool {
+        matches!(
+            value.trim().to_ascii_lowercase().as_str(),
+            "anthropic" | "anthropic_messages" | "anthropic-messages" | "claude" | "messages"
+        )
+    }
+    // 扁平 wire_api 字段（Kimi 标准格式）
+    if let Some(wire_api) = provider
+        .settings_config
+        .get("wire_api")
+        .and_then(|v| v.as_str())
+    {
+        return is_anthropic(wire_api);
+    }
+    // apiFormat 兼容字段
+    if let Some(api_format) = provider
+        .settings_config
+        .get("apiFormat")
+        .and_then(|v| v.as_str())
+    {
+        return is_anthropic(api_format);
+    }
+    false
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

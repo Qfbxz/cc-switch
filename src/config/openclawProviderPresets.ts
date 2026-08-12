@@ -2551,4 +2551,15 @@ export const openclawProviderPresets: OpenClawProviderPreset[] = [
     icon: "aws",
     iconColor: "#FF9900",
   },
+  {
+    name: "LM Studio",
+    websiteUrl: "https://lmstudio.ai",
+    settingsConfig: {
+      baseUrl: "http://localhost:1234/v1",
+      apiKey: "",
+      api: "openai-completions",
+      models: [],
+    },
+    category: "third_party",
+  },
 ];

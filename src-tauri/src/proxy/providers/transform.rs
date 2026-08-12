@@ -549,6 +549,514 @@ fn clean_schema_inner(mut schema: Value, is_root: bool) -> Value {
 }
 
 /// OpenAI 响应 → Anthropic 响应
+/// OpenAI Chat Completions 请求 → Anthropic Messages 请求
+///
+/// 用于 Kimi CLI/Desktop 通过 cc-switch 代理走 anthropic 协议供应商的场景：
+/// Kimi 发 chat/completions，代理转成 /v1/messages 转发给智谱/DeepSeek anthropic 端点。
+///
+/// 逆运算参考 `anthropic_to_openai_with_reasoning_content`。
+pub fn chat_request_to_anthropic_request(body: Value) -> Result<Value, ProxyError> {
+    let mut result = json!({});
+
+    // model
+    if let Some(model) = body.get("model").and_then(|m| m.as_str()) {
+        result["model"] = json!(model);
+    }
+
+    let mut system_parts: Vec<String> = Vec::new();
+    let mut messages: Vec<Value> = Vec::new();
+
+    // 转换 messages（openai 的 system 消息提取到顶层 system 字段）
+    if let Some(msgs) = body.get("messages").and_then(|m| m.as_array()) {
+        for msg in msgs {
+            let role = msg.get("role").and_then(|r| r.as_str()).unwrap_or("user");
+            let content = msg.get("content");
+
+            if role == "system" {
+                // system 消息收集到顶层
+                if let Some(text) = content.and_then(|c| c.as_str()) {
+                    system_parts.push(text.to_string());
+                } else if let Some(arr) = content.and_then(|c| c.as_array()) {
+                    for part in arr {
+                        if let Some(text) = part.get("text").and_then(|t| t.as_str()) {
+                            system_parts.push(text.to_string());
+                        }
+                    }
+                }
+                continue;
+            }
+
+            // user/assistant/tool 消息
+            let converted = convert_openai_message_to_anthropic(role, msg)?;
+            messages.extend(converted);
+        }
+    }
+
+    // system 字段
+    if !system_parts.is_empty() {
+        result["system"] = json!(system_parts.join("\n\n"));
+    }
+    result["messages"] = json!(messages);
+
+    // 参数转换
+    if let Some(v) = body.get("max_tokens") {
+        result["max_tokens"] = v.clone();
+    } else if let Some(v) = body.get("max_completion_tokens") {
+        result["max_tokens"] = v.clone();
+    }
+    if let Some(v) = body.get("temperature") {
+        result["temperature"] = v.clone();
+    }
+    if let Some(v) = body.get("top_p") {
+        result["top_p"] = v.clone();
+    }
+    if let Some(v) = body.get("stop").or_else(|| body.get("stop_sequences")) {
+        result["stop_sequences"] = v.clone();
+    }
+    if let Some(v) = body.get("stream") {
+        result["stream"] = v.clone();
+    }
+
+    // 透传 Anthropic 支持的额外参数
+    if let Some(v) = body.get("top_k") {
+        result["top_k"] = v.clone();
+    }
+    if let Some(v) = body.get("metadata") {
+        result["metadata"] = v.clone();
+    }
+    if let Some(v) = body.get("service_tier") {
+        result["service_tier"] = v.clone();
+    }
+    // parallel_tool_calls → Anthropic disable_parallel_tool_use（取反映射）
+    if let Some(v) = body.get("parallel_tool_calls").and_then(|v| v.as_bool()) {
+        let tc = result.get("tool_choice").cloned().unwrap_or(json!({"type": "auto"}));
+        if let Some(tc_obj) = tc.as_object() {
+            let mut new_tc = tc_obj.clone();
+            new_tc.insert("disable_parallel_tool_use".to_string(), json!(!v));
+            result["tool_choice"] = json!(new_tc);
+        }
+    }
+
+    // reasoning_effort / thinking → Anthropic thinking 参数
+    // 参考 anthropic_to_openai_with_reasoning_content 的逆映射
+    if let Some(effort) = resolve_reasoning_effort(&body) {
+        // effort: "low" | "medium" | "high"
+        let budget = match effort {
+            "low" => 5_000u32,
+            "medium" => 10_000,
+            "high" => 32_000,
+            _ => 10_000,
+        };
+        // 确保 budget_tokens 不超过 max_tokens（否则上游会 400）
+        let max_tokens = result
+            .get("max_tokens")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(u64::MAX);
+        let safe_budget = (budget as u64).min(max_tokens.saturating_sub(1)).max(1024) as u32;
+        result["thinking"] = json!({
+            "type": "enabled",
+            "budget_tokens": safe_budget
+        });
+    } else if let Some(thinking) = body.get("thinking") {
+        // 直接传递 Anthropic thinking 参数（如果客户端已经用 Anthropic 格式）
+        // 但确保 budget_tokens 不超过 max_tokens
+        let max_tokens = result
+            .get("max_tokens")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(u64::MAX);
+        if let Some(thinking_obj) = thinking.as_object() {
+            let mut new_thinking = thinking_obj.clone();
+            if let Some(bt) = new_thinking.get("budget_tokens").and_then(|v| v.as_u64()) {
+                if bt >= max_tokens {
+                    new_thinking.insert(
+                        "budget_tokens".to_string(),
+                        json!(max_tokens.saturating_sub(1).max(1024)),
+                    );
+                }
+            }
+            result["thinking"] = json!(new_thinking);
+        } else {
+            result["thinking"] = thinking.clone();
+        }
+    }
+
+    // tools 转换（openai function → anthropic tool）
+    if let Some(tools) = body.get("tools").and_then(|t| t.as_array()) {
+        let anthropic_tools: Vec<Value> = tools
+            .iter()
+            .filter(|t| {
+                // 过滤非 function 类型的 tool（如 BatchTool 等 Anthropic 内部类型）
+                let tool_type = t.get("type").and_then(|v| v.as_str()).unwrap_or("function");
+                tool_type == "function"
+            })
+            .filter_map(|t| {
+                // openai 格式: {type: "function", function: {name, description, parameters}}
+                let func = t.get("function").or(Some(t))?;
+                let name = func.get("name").and_then(|n| n.as_str())?;
+                let raw_schema = func.get("parameters").cloned().unwrap_or(json!({"type": "object", "properties": {}}));
+                // 清理 schema：移除 Anthropic 不支持的 format（如 "uri"）和 $schema/$ref 等
+                let cleaned_schema = clean_schema(raw_schema);
+                Some(json!({
+                    "name": name,
+                    "description": func.get("description").cloned().unwrap_or(json!("")),
+                    "input_schema": cleaned_schema
+                }))
+            })
+            .collect();
+        if !anthropic_tools.is_empty() {
+            result["tools"] = json!(anthropic_tools);
+        }
+    }
+
+    // tool_choice 转换
+    if let Some(tc) = body.get("tool_choice") {
+        if let Some(mapped) = map_tool_choice_to_anthropic(tc) {
+            result["tool_choice"] = mapped;
+        }
+    }
+
+    // response_format → 无直接对应，但部分 Anthropic 模型支持 JSON mode。
+    // 如果请求指定了 json_object/json_schema，注入 system 提示以确保输出 JSON。
+    if let Some(rf) = body.get("response_format") {
+        let format_type = rf.get("type").and_then(|t| t.as_str()).unwrap_or("");
+        if format_type == "json_object" || format_type == "json_schema" {
+            let json_instruction = if format_type == "json_schema" {
+                let schema = rf.get("json_schema")
+                    .and_then(|s| s.get("schema"))
+                    .map(|s| s.to_string())
+                    .unwrap_or_default();
+                format!("请严格按照以下 JSON Schema 输出:\n{schema}")
+            } else {
+                "请以有效的 JSON 格式输出。".to_string()
+            };
+            // 追加到 system 字段
+            if let Some(sys) = result.get("system").and_then(|s| s.as_str()) {
+                result["system"] = json!(format!("{sys}\n\n{json_instruction}"));
+            } else {
+                result["system"] = json!(json_instruction);
+            }
+        }
+    }
+
+    Ok(result)
+}
+
+/// 把单条 openai 消息转成 anthropic 消息（可能一对多，如 tool_calls 展开）
+/// `msg` 是完整的消息对象（含 role/content/tool_calls/tool_call_id 等）
+fn convert_openai_message_to_anthropic(
+    role: &str,
+    msg: &Value,
+) -> Result<Vec<Value>, ProxyError> {
+    let content = msg.get("content");
+    let mut result = Vec::new();
+
+    // 处理 assistant 消息（含 thinking/text/tool_use blocks）
+    if role == "assistant" {
+        let mut blocks: Vec<Value> = Vec::new();
+        let mut has_thinking = false;
+
+        // reasoning_content → thinking block（DeepSeek/Kimi 兼容上游的思考内容）
+        if let Some(rc) = msg.get("reasoning_content").and_then(|r| r.as_str()) {
+            if !rc.is_empty() {
+                blocks.push(json!({"type": "thinking", "thinking": rc}));
+                has_thinking = true;
+            }
+        }
+
+        // 文本内容
+        if let Some(text) = content.and_then(|c| c.as_str()) {
+            if !text.is_empty() {
+                blocks.push(json!({"type": "text", "text": text}));
+            }
+        }
+
+        // tool_calls → tool_use blocks
+        let has_tool_calls = msg.get("tool_calls").and_then(|t| t.as_array()).is_some();
+        if let Some(tool_calls) = msg.get("tool_calls").and_then(|t| t.as_array()) {
+            // DeepSeek/Kimi 等上游要求 assistant tool-call 消息必须携带 thinking block。
+            // 如果原始消息没有 reasoning_content，注入占位（参考 anthropic_to_openai 的逻辑）。
+            if !has_thinking && has_tool_calls {
+                blocks.insert(0, json!({"type": "thinking", "thinking": "tool call"}));
+            }
+            for tc in tool_calls {
+                let id = tc.get("id").and_then(|v| v.as_str()).unwrap_or("tool_call");
+                let name = tc
+                    .get("function")
+                    .and_then(|f| f.get("name"))
+                    .and_then(|n| n.as_str())
+                    .unwrap_or("");
+                let args = tc
+                    .get("function")
+                    .and_then(|f| f.get("arguments"))
+                    .and_then(|a| a.as_str())
+                    .unwrap_or("{}");
+                let input: Value = serde_json::from_str(args).unwrap_or(json!({}));
+                blocks.push(json!({
+                    "type": "tool_use",
+                    "id": id,
+                    "name": name,
+                    "input": input
+                }));
+            }
+        }
+
+        if !blocks.is_empty() {
+            result.push(json!({"role": "assistant", "content": blocks}));
+            return Ok(result);
+        }
+    }
+
+    // 处理 tool 角色（工具返回）→ anthropic tool_result
+    if role == "tool" {
+        let tool_call_id = msg
+            .get("tool_call_id")
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
+        // tool result 可能是 string 或多模态数组（含图片）
+        let tool_result_content = if let Some(text) = content.and_then(|c| c.as_str()) {
+            json!(text)
+        } else if let Some(arr) = content.and_then(|c| c.as_array()) {
+            // 多模态 tool result：提取 text + image
+            let blocks: Vec<Value> = arr
+                .iter()
+                .filter_map(|part| {
+                    let ptype = part.get("type").and_then(|t| t.as_str())?;
+                    match ptype {
+                        "text" => Some(json!({"type": "text", "text": part.get("text").cloned().unwrap_or(json!(""))})),
+                        "image_url" => convert_image_url_to_anthropic(part),
+                        _ => None,
+                    }
+                })
+                .collect();
+            if blocks.len() == 1 {
+                // 单条直接用 content
+                blocks.into_iter().next().unwrap()
+            } else if blocks.is_empty() {
+                json!("")
+            } else {
+                json!(blocks)
+            }
+        } else {
+            json!("")
+        };
+        result.push(json!({
+            "role": "user",
+            "content": [{
+                "type": "tool_result",
+                "tool_use_id": tool_call_id,
+                "content": tool_result_content
+            }]
+        }));
+        return Ok(result);
+    }
+
+    // 普通文本消息
+    if let Some(text) = content.and_then(|c| c.as_str()) {
+        result.push(json!({"role": role, "content": text}));
+    } else if let Some(arr) = content.and_then(|c| c.as_array()) {
+        // 多模态 content 数组
+        let blocks: Vec<Value> = arr
+            .iter()
+            .filter_map(|part| {
+                let ptype = part.get("type").and_then(|t| t.as_str())?;
+                match ptype {
+                    "text" => Some(json!({"type": "text", "text": part.get("text").cloned().unwrap_or(json!(""))})),
+                    "image_url" => convert_image_url_to_anthropic(part),
+                    _ => None,
+                }
+            })
+            .collect();
+        if !blocks.is_empty() {
+            result.push(json!({"role": role, "content": blocks}));
+        }
+    }
+
+    Ok(result)
+}
+
+/// 把 OpenAI image_url part 转成 Anthropic image block。
+/// 支持 data: URI（base64）和 https:// URL 两种形式。
+fn convert_image_url_to_anthropic(part: &Value) -> Option<Value> {
+    let url = part
+        .get("image_url")
+        .and_then(|i| i.get("url"))
+        .and_then(|u| u.as_str())?;
+    if let Some(b64) = url.strip_prefix("data:") {
+        let parts: Vec<&str> = b64.splitn(2, ",").collect();
+        let media_type = parts.get(0).unwrap_or(&"image/png");
+        let data = parts.get(1).unwrap_or(&"");
+        Some(json!({
+            "type": "image",
+            "source": {"type": "base64", "media_type": media_type, "data": data}
+        }))
+    } else if url.starts_with("http://") || url.starts_with("https://") {
+        Some(json!({
+            "type": "image",
+            "source": {"type": "url", "url": url}
+        }))
+    } else {
+        None
+    }
+}
+
+/// openai tool_choice → anthropic tool_choice
+fn map_tool_choice_to_anthropic(tc: &Value) -> Option<Value> {
+    if let Some(s) = tc.as_str() {
+        return Some(match s {
+            "auto" => json!({"type": "auto"}),
+            "none" => json!({"type": "none"}),
+            "required" => json!({"type": "any"}),
+            _ => json!({"type": "auto"}),
+        });
+    }
+    if let Some(obj) = tc.as_object() {
+        // {type: "function", function: {name: "xxx"}}
+        if let Some(name) = obj
+            .get("function")
+            .and_then(|f| f.get("name"))
+            .and_then(|n| n.as_str())
+        {
+            return Some(json!({"type": "tool", "name": name}));
+        }
+    }
+    None
+}
+
+/// Anthropic Messages 响应 → OpenAI Chat Completions 响应
+///
+/// 用于 Kimi CLI 通过 cc-switch 代理走 anthropic 供应商的响应回程：
+/// 供应商返回 anthropic messages 格式，代理转成 chat/completions 格式返回给 Kimi。
+pub fn anthropic_response_to_chat_response(body: Value) -> Result<Value, ProxyError> {
+    let mut result = json!({});
+
+    result["object"] = json!("chat.completion");
+
+    // id
+    if let Some(id) = body.get("id").and_then(|v| v.as_str()) {
+        result["id"] = json!(id);
+    } else {
+        result["id"] = json!(format!("chatcmpl-{}", chrono::Utc::now().timestamp()));
+    }
+
+    // model
+    if let Some(model) = body.get("model").and_then(|v| v.as_str()) {
+        result["model"] = json!(model);
+    }
+
+    result["created"] = json!(chrono::Utc::now().timestamp());
+
+    // 转换 content blocks → message.content
+    let mut text_content = String::new();
+    let mut tool_calls: Vec<Value> = Vec::new();
+
+    if let Some(content) = body.get("content").and_then(|c| c.as_array()) {
+        for block in content {
+            match block.get("type").and_then(|t| t.as_str()) {
+                Some("text") => {
+                    if let Some(text) = block.get("text").and_then(|t| t.as_str()) {
+                        text_content.push_str(text);
+                    }
+                }
+                Some("tool_use") => {
+                    let id = block.get("id").and_then(|v| v.as_str()).unwrap_or("tool_call");
+                    let name = block.get("name").and_then(|v| v.as_str()).unwrap_or("");
+                    let args = block.get("input").cloned().unwrap_or(json!({}));
+                    let args_str = serde_json::to_string(&args).unwrap_or_else(|_| "{}".to_string());
+                    tool_calls.push(json!({
+                        "id": id,
+                        "type": "function",
+                        "function": {"name": name, "arguments": args_str}
+                    }));
+                }
+                Some("thinking") => {
+                    // thinking 内容放到 reasoning_content（DeepSeek/Kimi 兼容）
+                    if let Some(thinking) = block.get("thinking").and_then(|t| t.as_str()) {
+                        // 暂存到单独字段，后面合并
+                        if let Some(obj) = result.as_object_mut() {
+                            obj.entry("reasoning_content").or_insert(json!(thinking.to_string()));
+                        }
+                    }
+                }
+                Some("redacted_thinking") => {
+                    // redacted_thinking → reasoning_content 占位（参考 anthropic_to_openai 的处理）
+                    if let Some(obj) = result.as_object_mut() {
+                        obj.entry("reasoning_content").or_insert(json!("[redacted thinking]"));
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    // 构造 choices
+    let mut message = json!({"role": "assistant", "content": text_content});
+    if !tool_calls.is_empty() {
+        message["tool_calls"] = json!(tool_calls);
+    }
+    // reasoning_content 合并到 message
+    if let Some(rc) = result.get("reasoning_content").cloned() {
+        message["reasoning_content"] = rc;
+        if let Some(obj) = result.as_object_mut() {
+            obj.remove("reasoning_content");
+        }
+    }
+
+    let finish_reason = body
+        .get("stop_reason")
+        .and_then(|s| s.as_str())
+        .map(|s| match s {
+            "end_turn" => "stop",
+            "max_tokens" => "length",
+            "stop_sequence" => "stop",
+            "tool_use" => "tool_calls",
+            other => {
+                log::warn!("[Kimi-Transform] 未知 stop_reason: {other}");
+                "stop"
+            }
+        })
+        .unwrap_or("stop");
+
+    result["choices"] = json!([{
+        "index": 0,
+        "message": message,
+        "finish_reason": finish_reason
+    }]);
+
+    // usage 转换（含 cache token 精细映射）
+    if let Some(usage) = body.get("usage") {
+        let mut chat_usage = json!({});
+        let input_tokens = usage.get("input_tokens").and_then(|v| v.as_u64()).unwrap_or(0);
+        let cache_read = usage.get("cache_read_input_tokens").and_then(|v| v.as_u64()).unwrap_or(0);
+        let cache_creation = usage.get("cache_creation_input_tokens").and_then(|v| v.as_u64()).unwrap_or(0);
+
+        // prompt_tokens = input + cache_read + cache_creation（与 Anthropic 计费一致）
+        let prompt_tokens = input_tokens + cache_read + cache_creation;
+        chat_usage["prompt_tokens"] = json!(prompt_tokens);
+
+        if let Some(output) = usage.get("output_tokens").and_then(|v| v.as_u64()) {
+            chat_usage["completion_tokens"] = json!(output);
+            chat_usage["total_tokens"] = json!(prompt_tokens + output);
+        }
+
+        // cache token details（OpenAI 兼容格式）
+        if cache_read > 0 || cache_creation > 0 {
+            let mut details = serde_json::Map::new();
+            if cache_read > 0 {
+                details.insert("cached_tokens".to_string(), json!(cache_read));
+            }
+            // cache_creation → 部分兼容 API 用 cache_write_tokens 记录
+            if cache_creation > 0 {
+                details.insert("cache_write_tokens".to_string(), json!(cache_creation));
+            }
+            chat_usage["prompt_tokens_details"] = json!(details);
+        }
+
+        result["usage"] = chat_usage;
+    }
+
+    Ok(result)
+}
+
 pub fn openai_to_anthropic(body: Value) -> Result<Value, ProxyError> {
     let choices = body
         .get("choices")

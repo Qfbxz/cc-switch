@@ -123,7 +123,11 @@ export function useProxyStatus() {
               ? "Gemini"
               : variables.appType === "grokbuild"
                 ? "Grok Build"
-                : "OpenCode";
+                : variables.appType === "kimi-desktop"
+                  ? "Kimi 桌面版"
+                  : variables.appType === "kimi-cli"
+                    ? "Kimi CLI"
+                    : variables.appType;
 
       toast.success(
         variables.enabled

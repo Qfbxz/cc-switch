@@ -116,6 +116,10 @@ pub struct ProxyTakeoverStatus {
     pub grokbuild: bool,
     pub opencode: bool,
     pub openclaw: bool,
+    #[serde(rename = "kimi-desktop")]
+    pub kimi_desktop: bool,
+    #[serde(rename = "kimi-cli")]
+    pub kimi_cli: bool,
 }
 
 /// Provider健康状态

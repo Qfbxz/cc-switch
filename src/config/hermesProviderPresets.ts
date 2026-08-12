@@ -1551,4 +1551,16 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
       model: { default: "mimo-v2.5-pro", provider: "xiaomi_mimo_token_plan" },
     },
   },
+  {
+    name: "LM Studio",
+    websiteUrl: "https://lmstudio.ai",
+    settingsConfig: {
+      name: "lm_studio",
+      base_url: "http://localhost:1234/v1",
+      api_key: "",
+      api_mode: "chat_completions",
+      models: [],
+    },
+    category: "third_party",
+  },
 ];

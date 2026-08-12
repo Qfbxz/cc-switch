@@ -10,7 +10,11 @@ use futures::{stream::Stream, StreamExt};
 use http_body_util::BodyExt;
 use hyper_rustls::HttpsConnectorBuilder;
 use hyper_util::{client::legacy::Client, rt::TokioExecutor};
+use serde_json::json;
 use std::sync::OnceLock;
+
+// tokio_stream 用于 ReceiverStream
+use tokio_stream::wrappers::ReceiverStream as _;
 
 /// Our own header case map: maps lowercase header name → original wire-casing bytes.
 ///
@@ -104,6 +108,41 @@ impl ProxyResponse {
         }
     }
 
+    /// 消费响应，返回 (status, headers, body_bytes)。
+    /// 对于 Hyper/Reqwest 变体会先收集 body（非流式场景使用）。
+    pub async fn into_buffered(
+        self,
+    ) -> Result<(http::StatusCode, http::HeaderMap, Bytes), std::io::Error> {
+        match self {
+            Self::Buffered { status, headers, body } => Ok((status, headers, body)),
+            Self::Hyper(r) => {
+                let (parts, body) = r.into_parts();
+                let body = http_body_util::BodyExt::collect(body)
+                    .await
+                    .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?
+                    .to_bytes();
+                Ok((parts.status, parts.headers, body))
+            }
+            Self::Reqwest(r) => {
+                let status = r.status();
+                let headers = r.headers().clone();
+                let body = r
+                    .bytes()
+                    .await
+                    .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
+                Ok((status, headers, body))
+            }
+            Self::Streamed { status, headers, mut stream } => {
+                let mut buf = Vec::new();
+                while let Some(chunk) = stream.next().await {
+                    let chunk = chunk?;
+                    buf.extend_from_slice(&chunk);
+                }
+                Ok((status, headers, Bytes::from(buf)))
+            }
+        }
+    }
+
     pub fn streamed(
         status: http::StatusCode,
         headers: http::HeaderMap,
@@ -114,6 +153,119 @@ impl ProxyResponse {
             headers,
             stream: Box::pin(stream),
         }
+    }
+
+    /// 实时把上游 Anthropic SSE 流转换为 OpenAI Chat SSE 流。
+    ///
+    /// 输入：上游 Anthropic /v1/messages 的 SSE 响应（stream:true）。
+    /// 输出：OpenAI /chat/completions 的 SSE 响应（chat.completion.chunk）。
+    ///
+    /// 转换映射：
+    /// - message_start → role chunk（含 id/model）
+    /// - thinking_delta → reasoning_content chunk
+    /// - text_delta → content chunk
+    /// - content_block_start(tool_use) → tool_calls chunk
+    /// - input_json_delta → tool arguments（累积后发送）
+    /// - message_delta(stop_reason) → finish_reason chunk
+    /// - message_stop → [DONE]
+    pub fn stream_anthropic_sse_to_openai_chat_sse(
+        response: ProxyResponse,
+        chat_id_suffix: i64,
+        model_name: String,
+    ) -> Self {
+        // 提取上游流式 body 为字节 Stream
+        let upstream_stream: std::pin::Pin<Box<dyn Stream<Item = Result<Bytes, std::io::Error>> + Send>> =
+            match response {
+                ProxyResponse::Hyper(r) => {
+                    let (_, body) = r.into_parts();
+                    Box::pin(
+                        http_body_util::BodyExt::into_data_stream(body)
+                            .map(|result| {
+                                result.map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))
+                            }),
+                    )
+                }
+                ProxyResponse::Reqwest(r) => {
+                    let stream = r.bytes_stream().map(|result| {
+                        result.map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))
+                    });
+                    Box::pin(stream)
+                }
+                ProxyResponse::Streamed { stream, .. } => stream,
+                ProxyResponse::Buffered { body, .. } => {
+                    // 已经是完整 body，包装成单元素流
+                    let chunk = Ok(body);
+                    Box::pin(futures::stream::once(async move { chunk }))
+                }
+            };
+
+        let chat_id = format!("chatcmpl-{}", chat_id_suffix);
+        let created = chrono::Utc::now().timestamp();
+
+        let (tx, rx) = tokio::sync::mpsc::channel::<Result<Bytes, std::io::Error>>(32);
+
+        // 启动后台 task：读取上游 SSE → 转换 → 通过 channel 发送
+        tokio::spawn(async move {
+            let mut sse_converter = AnthropicSseToChatSse::new(chat_id, created, model_name);
+            let mut byte_stream = upstream_stream;
+            // 用字节缓冲区而非字符串，避免多字节 UTF-8 字符在 chunk 边界被截断导致乱码
+            let mut buf: Vec<u8> = Vec::new();
+
+            while let Some(chunk_result) = byte_stream.next().await {
+                match chunk_result {
+                    Ok(chunk) => {
+                        buf.extend_from_slice(&chunk);
+                        // 在字节层面按 "\n\n"（0x0A 0x0A）分割 SSE 事件
+                        while let Some(pos) = find_double_newline(&buf) {
+                            let event_bytes = buf[..pos].to_vec();
+                            buf = buf[pos + 2..].to_vec();
+                            // 只在完整的 UTF-8 序列上转为字符串
+                            let event_text = String::from_utf8_lossy(&event_bytes);
+                            for output in sse_converter.process_event(&event_text) {
+                                if tx.send(Ok(Bytes::from(output))).await.is_err() {
+                                    return; // 客户端断开
+                                }
+                            }
+                        }
+                    }
+                    Err(e) => {
+                        let _ = tx
+                            .send(Err(std::io::Error::new(
+                                std::io::ErrorKind::Other,
+                                format!("upstream stream error: {e}"),
+                            )))
+                            .await;
+                        return;
+                    }
+                }
+            }
+
+            // 处理 buf 中剩余的数据
+            if !buf.is_empty() {
+                let event_text = String::from_utf8_lossy(&buf);
+                if !event_text.trim().is_empty() {
+                    for output in sse_converter.process_event(&event_text) {
+                        if tx.send(Ok(Bytes::from(output))).await.is_err() {
+                            return;
+                        }
+                    }
+                }
+            }
+
+            // 发送 finish chunk + [DONE]
+            for output in sse_converter.finish() {
+                if tx.send(Ok(Bytes::from(output))).await.is_err() {
+                    return;
+                }
+            }
+        });
+
+        let stream = tokio_stream::wrappers::ReceiverStream::new(rx);
+        let mut h = http::HeaderMap::new();
+        h.insert("content-type", "text/event-stream".parse().unwrap());
+        h.insert("cache-control", "no-cache".parse().unwrap());
+
+        ProxyResponse::streamed(http::StatusCode::OK, h, stream)
     }
 
     pub fn status(&self) -> http::StatusCode {
@@ -939,4 +1091,310 @@ mod tests {
 
         assert_server_aborted_early(written, BODY_LEN).await;
     }
+}
+
+// ============================================================================
+// Anthropic SSE → OpenAI Chat SSE 实时转换器
+// ============================================================================
+
+/// 状态机：把 Anthropic Messages SSE 事件流实时转换为 OpenAI Chat SSE chunk 流。
+///
+/// Anthropic SSE 事件序列：
+///   message_start → content_block_start(×N) → content_block_delta(×N)
+///   → content_block_stop(×N) → message_delta → message_stop
+///
+/// OpenAI Chat SSE chunk 序列：
+///   role chunk → reasoning/content/tool_calls chunks → finish chunk → [DONE]
+struct AnthropicSseToChatSse {
+    chat_id: String,
+    created: i64,
+    model: String,
+    /// 是否已发送 role chunk
+    sent_role: bool,
+    /// 当前 content block 的 index → 类型映射
+    block_types: std::collections::HashMap<i64, String>,
+    /// tool_use block 的累积状态：(index → (id, name, accumulated_args))
+    tool_accumulator: std::collections::HashMap<i64, (String, String, String)>,
+    /// tool_use 的全局序号（OpenAI delta.tool_calls[].index）
+    tool_index_counter: i64,
+    /// stop_reason（从 message_delta 获取）
+    stop_reason: Option<String>,
+    /// usage（从 message_start / message_delta 获取）
+    usage: Option<serde_json::Value>,
+}
+
+impl AnthropicSseToChatSse {
+    fn new(chat_id: String, created: i64, model: String) -> Self {
+        Self {
+            chat_id,
+            created,
+            model,
+            sent_role: false,
+            block_types: Default::default(),
+            tool_accumulator: Default::default(),
+            tool_index_counter: 0,
+            stop_reason: None,
+            usage: None,
+        }
+    }
+
+    /// 处理一个 SSE 事件文本（可能包含 `event:` 和 `data:` 行），返回要发送的 SSE 输出列表
+    fn process_event(&mut self, event_text: &str) -> Vec<String> {
+        let mut outputs = Vec::new();
+
+        // 提取 data: 行的 JSON 内容
+        let data_json: Option<serde_json::Value> = event_text
+            .lines()
+            .filter_map(|line| {
+                let trimmed = line.strip_prefix("data:").unwrap_or(line).trim();
+                if trimmed.is_empty() || trimmed == "[DONE]" {
+                    None
+                } else {
+                    serde_json::from_str::<serde_json::Value>(trimmed).ok()
+                }
+            })
+            .next();
+
+        let data = match data_json {
+            Some(d) => d,
+            None => return outputs,
+        };
+
+        let event_type = data
+            .get("type")
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
+
+        match event_type {
+            "message_start" => {
+                // 发送 role chunk
+                if !self.sent_role {
+                    self.sent_role = true;
+                    // 提取 id 和 usage
+                    if let Some(msg) = data.get("message") {
+                        if let Some(id) = msg.get("id").and_then(|v| v.as_str()) {
+                            self.chat_id = id.to_string();
+                        }
+                        if let Some(u) = msg.get("usage") {
+                            self.usage = Some(u.clone());
+                        }
+                    }
+                    outputs.push(self.make_chunk(json!({"role": "assistant"}), None));
+                }
+            }
+            "content_block_start" => {
+                let index = data
+                    .get("index")
+                    .and_then(|v| v.as_i64())
+                    .unwrap_or(0);
+                let block = data.get("content_block").cloned().unwrap_or(json!({}));
+                let block_type = block
+                    .get("type")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("text")
+                    .to_string();
+                self.block_types.insert(index, block_type.clone());
+
+                if block_type == "tool_use" {
+                    let id = block
+                        .get("id")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("tool_call")
+                        .to_string();
+                    let name = block
+                        .get("name")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_string();
+                    // 发送 tool_call 起始 chunk
+                    let tool_idx = self.tool_index_counter;
+                    self.tool_index_counter += 1;
+                    self.tool_accumulator
+                        .insert(index, (id.clone(), name.clone(), String::new()));
+                    outputs.push(self.make_chunk(
+                        json!({
+                            "tool_calls": [{
+                                "index": tool_idx,
+                                "id": id,
+                                "type": "function",
+                                "function": {"name": name, "arguments": ""}
+                            }]
+                        }),
+                        None,
+                    ));
+                }
+            }
+            "content_block_delta" => {
+                let index = data
+                    .get("index")
+                    .and_then(|v| v.as_i64())
+                    .unwrap_or(0);
+                let delta = data.get("delta").cloned().unwrap_or(json!({}));
+                let delta_type = delta
+                    .get("type")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+
+                match delta_type {
+                    "thinking_delta" => {
+                        if let Some(thinking) = delta.get("thinking").and_then(|v| v.as_str()) {
+                            outputs.push(
+                                self.make_chunk(json!({"reasoning_content": thinking}), None),
+                            );
+                        }
+                    }
+                    "text_delta" => {
+                        if let Some(text) = delta.get("text").and_then(|v| v.as_str()) {
+                            outputs.push(self.make_chunk(json!({"content": text}), None));
+                        }
+                    }
+                    "input_json_delta" => {
+                        // 累积 tool arguments
+                        if let Some(partial) = delta.get("partial_json").and_then(|v| v.as_str()) {
+                            if let Some((_, _, args)) = self.tool_accumulator.get_mut(&index) {
+                                args.push_str(partial);
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            "content_block_stop" => {
+                let index = data
+                    .get("index")
+                    .and_then(|v| v.as_i64())
+                    .unwrap_or(0);
+                // 如果是 tool_use block，发送累积的 arguments
+                if let Some(block_type) = self.block_types.get(&index) {
+                    if block_type == "tool_use" {
+                        if let Some((_, _, args)) = self.tool_accumulator.get(&index) {
+                            if !args.is_empty() {
+                                let tool_idx = self
+                                    .block_types
+                                    .iter()
+                                    .filter(|(_, t)| t.as_str() == "tool_use")
+                                    .count() as i64
+                                    - 1;
+                                outputs.push(self.make_chunk(
+                                    json!({
+                                        "tool_calls": [{
+                                            "index": tool_idx.max(0),
+                                            "function": {"arguments": args.clone()}
+                                        }]
+                                    }),
+                                    None,
+                                ));
+                            }
+                        }
+                    }
+                }
+            }
+            "message_delta" => {
+                // 提取 stop_reason 和 usage
+                if let Some(delta) = data.get("delta") {
+                    if let Some(reason) = delta.get("stop_reason").and_then(|v| v.as_str()) {
+                        self.stop_reason = Some(reason.to_string());
+                    }
+                }
+                if let Some(u) = data.get("usage") {
+                    self.usage = Some(u.clone());
+                }
+            }
+            "message_stop" => {
+                // finish chunk 在 finish() 中发送
+            }
+            _ => {}
+        }
+
+        outputs
+    }
+
+    /// 生成 finish chunk + [DONE]
+    fn finish(&mut self) -> Vec<String> {
+        let mut outputs = Vec::new();
+        let finish_reason = self
+            .stop_reason
+            .as_deref()
+            .map(|s| match s {
+                "end_turn" => "stop",
+                "max_tokens" => "length",
+                "stop_sequence" => "stop",
+                "tool_use" => "tool_calls",
+                _ => "stop",
+            })
+            .unwrap_or("stop");
+
+        // finish chunk
+        let mut chunk = self.make_chunk(json!({}), Some(finish_reason));
+        outputs.push(chunk.clone());
+
+        // usage chunk（如果有）
+        if let Some(usage) = &self.usage {
+            let input_tokens = usage
+                .get("input_tokens")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(0);
+            let output_tokens = usage
+                .get("output_tokens")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(0);
+            let cache_read = usage
+                .get("cache_read_input_tokens")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(0);
+            let cache_creation = usage
+                .get("cache_creation_input_tokens")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(0);
+            let prompt_tokens = input_tokens + cache_read + cache_creation;
+
+            let usage_chunk = format!(
+                "data: {}\n\n",
+                json!({
+                    "id": self.chat_id,
+                    "object": "chat.completion.chunk",
+                    "created": self.created,
+                    "model": self.model,
+                    "choices": [],
+                    "usage": {
+                        "prompt_tokens": prompt_tokens,
+                        "completion_tokens": output_tokens,
+                        "total_tokens": prompt_tokens + output_tokens
+                    }
+                })
+            );
+            outputs.push(usage_chunk);
+        }
+
+        outputs.push("data: [DONE]\n\n".to_string());
+        outputs
+    }
+
+    fn make_chunk(&self, delta: serde_json::Value, finish_reason: Option<&str>) -> String {
+        format!(
+            "data: {}\n\n",
+            json!({
+                "id": self.chat_id,
+                "object": "chat.completion.chunk",
+                "created": self.created,
+                "model": self.model,
+                "choices": [{
+                    "index": 0,
+                    "delta": delta,
+                    "finish_reason": finish_reason
+                }]
+            })
+        )
+    }
+}
+
+/// 在字节切片中查找 "\n\n"（0x0A 0x0A），返回其起始位置。
+/// 用于在字节层面分割 SSE 事件，避免多字节 UTF-8 字符被截断。
+fn find_double_newline(buf: &[u8]) -> Option<usize> {
+    for i in 0..buf.len().saturating_sub(1) {
+        if buf[i] == b'\n' && buf[i + 1] == b'\n' {
+            return Some(i);
+        }
+    }
+    None
 }

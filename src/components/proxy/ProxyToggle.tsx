@@ -41,7 +41,11 @@ export function ProxyToggle({ className, activeApp }: ProxyToggleProps) {
           ? "Gemini"
           : activeApp === "grokbuild"
             ? "Grok Build"
-            : "OpenCode";
+            : activeApp === "kimi-desktop"
+              ? "Kimi 桌面版"
+              : activeApp === "kimi-cli"
+                ? "Kimi CLI"
+                : activeApp;
 
   const tooltipText = takeoverEnabled
     ? isRunning

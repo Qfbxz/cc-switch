@@ -355,6 +355,79 @@ impl ProxyServer {
                 "/codex/v1/chat/completions",
                 post(handlers::handle_chat_completions),
             )
+            // Kimi Desktop / Kimi CLI（独立 provider namespace，用不同前缀区分来源）
+            .route(
+                "/kimi-desktop/v1/chat/completions",
+                post(handlers::handle_kimi_desktop_chat_completions),
+            )
+            .route(
+                "/kimi-cli/v1/chat/completions",
+                post(handlers::handle_kimi_cli_chat_completions),
+            )
+            // 兼容旧 /kimi 前缀（默认当 desktop）
+            .route(
+                "/kimi/v1/chat/completions",
+                post(handlers::handle_kimi_desktop_chat_completions),
+            )
+            .route(
+                "/kimi/chat/completions",
+                post(handlers::handle_kimi_desktop_chat_completions),
+            )
+            .route("/kimi-desktop/v1/models", get(handlers::handle_models))
+            .route("/kimi-cli/v1/models", get(handlers::handle_models))
+            .route("/kimi/v1/models", get(handlers::handle_models))
+            // Kimi 搜索/抓取接管（Bocha）— daimon 的 moonshot_search/fetch 服务
+            .route(
+                "/kimi-desktop/v1/search",
+                post(handlers::handle_kimi_desktop_search),
+            )
+            .route(
+                "/kimi-cli/v1/search",
+                post(handlers::handle_kimi_cli_search),
+            )
+            .route(
+                "/kimi-desktop/v1/fetch",
+                post(handlers::handle_kimi_desktop_fetch),
+            )
+            .route(
+                "/kimi-cli/v1/fetch",
+                post(handlers::handle_kimi_cli_fetch),
+            )
+            // 兼容旧 /kimi 前缀
+            .route(
+                "/kimi/v1/search",
+                post(handlers::handle_kimi_desktop_search),
+            )
+            .route(
+                "/kimi/v1/fetch",
+                post(handlers::handle_kimi_desktop_fetch),
+            )
+            // Kimi messages（cc-switch type=anthropic 时走此路由）
+            .route(
+                "/kimi-cli/v1/messages",
+                post(handlers::handle_kimi_cli_messages),
+            )
+            .route(
+                "/kimi-desktop/v1/messages",
+                post(handlers::handle_kimi_desktop_messages),
+            )
+            .route(
+                "/kimi/v1/messages",
+                post(handlers::handle_kimi_cli_messages),
+            )
+            // Kimi responses（cc-switch type=responses 时走此路由）
+            .route(
+                "/kimi-cli/v1/responses",
+                post(handlers::handle_kimi_cli_responses),
+            )
+            .route(
+                "/kimi-desktop/v1/responses",
+                post(handlers::handle_kimi_desktop_responses),
+            )
+            .route(
+                "/kimi/v1/responses",
+                post(handlers::handle_kimi_cli_responses),
+            )
             // OpenAI Models API (Codex CLI reachability check)
             .route("/models", get(handlers::handle_models))
             .route("/v1/models", get(handlers::handle_models))

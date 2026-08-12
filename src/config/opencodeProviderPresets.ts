@@ -2066,6 +2066,20 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
     },
   },
   {
+    name: "LM Studio",
+    websiteUrl: "https://lmstudio.ai",
+    settingsConfig: {
+      npm: "@ai-sdk/openai-compatible",
+      name: "LM Studio",
+      options: {
+        baseURL: "http://localhost:1234/v1",
+        apiKey: "lm-studio",
+      },
+      models: {},
+    },
+    category: "third_party",
+  },
+  {
     name: "Oh My OpenCode",
     websiteUrl: "https://github.com/code-yeongyu/oh-my-openagent",
     settingsConfig: {

@@ -30,6 +30,8 @@ export const FAILOVER_APPS = [
   { id: "codex", label: "Codex" },
   { id: "gemini", label: "Gemini" },
   { id: "grokbuild", label: "Grok Build" },
+  { id: "kimi-desktop", label: "Kimi 桌面版" },
+  { id: "kimi-cli", label: "Kimi CLI" },
 ] as const;
 
 export function ProxyTabContent({

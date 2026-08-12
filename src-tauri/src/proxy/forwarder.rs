@@ -1149,11 +1149,39 @@ impl RequestForwarder {
             && super::providers::should_convert_codex_responses_to_chat(provider, endpoint);
         let codex_responses_to_anthropic = matches!(app_type, AppType::Codex | AppType::GrokBuild)
             && super::providers::should_convert_codex_responses_to_anthropic(provider, endpoint);
+        // Kimi Desktop/CLI + anthropic wire_api：把 OpenAI /chat/completions 请求
+        // 转成 Anthropic /v1/messages 格式发给上游（如 DeepSeek 的 /anthropic 端点）。
+        let kimi_to_anthropic = matches!(app_type, AppType::KimiDesktop | AppType::KimiCli)
+            && super::providers::is_anthropic_wire_api_for_kimi(provider)
+            && endpoint.contains("chat/completions");
         let codex_official_auth_passthrough = matches!(app_type, AppType::Codex)
             && super::providers::is_codex_official_provider(provider);
 
         if codex_official_auth_passthrough {
             validate_codex_official_authorization(headers)?;
+        }
+
+        // Kimi Desktop/CLI：daimon 发的 max_tokens 可能很大（128K）或是字符串类型，
+        // 导致 GLM 等模型生成超长输出或上游 400。统一解析为 u64 并限制到合理上限。
+        let mut body = body.clone();
+        if matches!(app_type, AppType::KimiDesktop | AppType::KimiCli) {
+            const KIMI_MAX_TOKENS_CAP: u64 = 65536;
+            // 兼容数字和字符串类型的 max_tokens
+            let current_max = body
+                .get("max_tokens")
+                .and_then(|v| {
+                    v.as_u64()
+                        .or_else(|| v.as_str().and_then(|s| s.parse::<u64>().ok()))
+                });
+            if let Some(n) = current_max {
+                if n > KIMI_MAX_TOKENS_CAP {
+                    log::info!("[Kimi-Debug] max_tokens 上限: {} → {}", n, KIMI_MAX_TOKENS_CAP);
+                    body["max_tokens"] = Value::from(KIMI_MAX_TOKENS_CAP);
+                } else {
+                    // 确保是数字类型（防止字符串类型导致上游解析失败）
+                    body["max_tokens"] = Value::from(n);
+                }
+            }
         }
 
         // 应用模型映射（独立于格式转换）
@@ -1163,8 +1191,27 @@ impl RequestForwarder {
             crate::claude_desktop_config::map_proxy_request_model(body.clone(), provider)
                 .map_err(|e| ProxyError::InvalidRequest(e.to_string()))?
         } else {
-            let (mapped_body, _original_model, _mapped_model) =
+            let (mut mapped_body, _original_model, mapped_model) =
                 super::model_mapper::apply_model_mapping(body.clone(), provider);
+
+            // Kimi Desktop/CLI：客户端发的 model 是内部名（如 k2d6-agent、auto），
+            // 上游供应商不认识。如果 apply_model_mapping 没有映射（mapped_model=None），
+            // 强制替换为 provider 配置的默认 model。
+            if mapped_model.is_none()
+                && matches!(app_type, AppType::KimiDesktop | AppType::KimiCli)
+            {
+                if let Some(default_model) = provider
+                    .settings_config
+                    .get("model")
+                    .and_then(|v| v.as_str())
+                    .filter(|s| !s.is_empty())
+                {
+                    let orig = mapped_body.get("model").and_then(|v| v.as_str()).unwrap_or("");
+                    log::info!("[Kimi-ModelMapper] {orig} → {default_model}（强制使用供应商默认模型）");
+                    mapped_body["model"] = Value::from(default_model);
+                }
+            }
+
             mapped_body
         };
 
@@ -1370,6 +1417,9 @@ impl RequestForwarder {
             rewrite_codex_responses_endpoint_to_chat(endpoint)
         } else if codex_responses_to_anthropic {
             rewrite_codex_responses_endpoint_to_anthropic(endpoint)
+        } else if kimi_to_anthropic {
+            // Kimi anthropic：/chat/completions → /v1/messages
+            ("/v1/messages".to_string(), None)
         } else if needs_transform && adapter.name() == "Claude" {
             let api_format = resolved_claude_api_format
                 .as_deref()
@@ -1409,6 +1459,7 @@ impl RequestForwarder {
         } else {
             adapter.build_url(&base_url, &effective_endpoint)
         };
+
 
         // 记录映射后的出站模型名（此时 mapped_body 已完成接管映射 / [1m] 剥离 /
         // Copilot 归一化）。格式转换后若 body 仍带 model 字段会在下方刷新覆盖；
@@ -1510,6 +1561,12 @@ impl RequestForwarder {
                 &codex_anthropic_cache_config(&self.optimizer_config),
             );
             anthropic_body
+        } else if kimi_to_anthropic {
+            // Kimi Desktop/CLI anthropic：OpenAI chat completions → Anthropic messages。
+            // 保持 stream:true 让上游流式返回，handler 实时转换 Anthropic SSE → OpenAI Chat SSE。
+            // 之前强制 stream:false 导致首字节延迟 = 完整生成时间，thinking 模式下客户端超时。
+            let body = mapped_body;
+            super::providers::transform::chat_request_to_anthropic_request(body)?
         } else if needs_transform {
             if adapter.name() == "Claude" {
                 let api_format = resolved_claude_api_format
