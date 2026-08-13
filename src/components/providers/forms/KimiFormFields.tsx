@@ -23,7 +23,14 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { Download, Plus, Trash2, ChevronDown, Loader2, Cpu } from "lucide-react";
+import {
+  Download,
+  Plus,
+  Trash2,
+  ChevronDown,
+  Loader2,
+  Cpu,
+} from "lucide-react";
 import { toast } from "sonner";
 import { ApiKeySection } from "./shared";
 import {
@@ -86,7 +93,7 @@ const WIRE_API_OPTIONS: {
   {
     value: "responses",
     labelKey: "kimi.form.wireApiResponses",
-    defaultLabel: "Responses（Codex 兼容）",
+    defaultLabel: "Responses（kimi-code 原生）",
   },
 ];
 
@@ -340,7 +347,8 @@ export function KimiFormFields({
       advanced.top_p !== undefined ||
       advanced.max_tokens !== undefined ||
       advanced.timeout !== undefined ||
-      (advanced.extra_headers && Object.keys(advanced.extra_headers).length > 0),
+      (advanced.extra_headers &&
+        Object.keys(advanced.extra_headers).length > 0),
   );
 
   const headerEntries = useMemo(
@@ -438,7 +446,7 @@ export function KimiFormFields({
         <p className="text-xs text-muted-foreground">
           {t("kimi.form.wireApiHint", {
             defaultValue:
-              "供应商 API 协议。Chat Completions 为通用 OpenAI 兼容；Responses 为 Codex/kimi-code 原生格式。",
+              "供应商 API 协议。Chat Completions 为通用 OpenAI 兼容；Responses 为 kimi-code 原生格式。",
           })}
         </p>
       </div>
@@ -590,7 +598,9 @@ export function KimiFormFields({
               </label>
               <span className="w-4" />
               <label className="text-xs text-muted-foreground">
-                {t("kimi.form.providerModel", { defaultValue: "供应商实际模型" })}
+                {t("kimi.form.providerModel", {
+                  defaultValue: "供应商实际模型",
+                })}
               </label>
               <span className="w-9" />
             </div>

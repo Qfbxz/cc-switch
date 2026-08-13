@@ -30,6 +30,8 @@ export const TEMPLATE_TYPES = {
   TOKEN_PLAN: "token_plan",
   BALANCE: "balance",
   OFFICIAL_SUBSCRIPTION: "official_subscription",
+  /** 本地模型 token 用量：读代理自身记录，不查上游 API（LM-Studio/Ollama 等）。 */
+  LOCAL_TOKENS: "local_tokens",
 } as const;
 
 export type TemplateType = (typeof TEMPLATE_TYPES)[keyof typeof TEMPLATE_TYPES];

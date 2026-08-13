@@ -582,7 +582,9 @@ impl SkillService {
             AppType::OpenCode => home.join(".config").join("opencode").join("skills"),
             AppType::OpenClaw => home.join(".openclaw").join("skills"),
             AppType::Hermes => crate::hermes_config::get_hermes_dir().join("skills"),
-            AppType::KimiDesktop | AppType::KimiCli => crate::kimi_config::get_kimi_dir(app).join("skills"),
+            AppType::KimiDesktop | AppType::KimiCli => {
+                crate::kimi_config::get_kimi_dir(app).join("skills")
+            }
         })
     }
 

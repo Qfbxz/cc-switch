@@ -874,7 +874,7 @@ impl Database {
         // 创建新表
         conn.execute("DROP TABLE IF EXISTS proxy_config_new", [])?;
         conn.execute("CREATE TABLE proxy_config_new (
-            app_type TEXT PRIMARY KEY CHECK (app_type IN ('claude','codex','gemini','grokbuild')),
+            app_type TEXT PRIMARY KEY CHECK (app_type IN ('claude','codex','gemini','grokbuild','kimi-desktop','kimi-cli')),
             proxy_enabled INTEGER NOT NULL DEFAULT 0, listen_address TEXT NOT NULL DEFAULT '127.0.0.1',
             listen_port INTEGER NOT NULL DEFAULT 15721, enable_logging INTEGER NOT NULL DEFAULT 1,
             enabled INTEGER NOT NULL DEFAULT 0, auto_failover_enabled INTEGER NOT NULL DEFAULT 0,
@@ -1436,7 +1436,7 @@ impl Database {
             .map_err(|e| AppError::Database(e.to_string()))?;
         conn.execute(
             "CREATE TABLE proxy_config_v14 (
-                app_type TEXT PRIMARY KEY CHECK (app_type IN ('claude','codex','gemini','grokbuild')),
+                app_type TEXT PRIMARY KEY CHECK (app_type IN ('claude','codex','gemini','grokbuild','kimi-desktop','kimi-cli')),
                 proxy_enabled INTEGER NOT NULL DEFAULT 0,
                 listen_address TEXT NOT NULL DEFAULT '127.0.0.1',
                 listen_port INTEGER NOT NULL DEFAULT 15721,
@@ -1561,7 +1561,12 @@ impl Database {
     fn migrate_v16_to_v17(conn: &Connection) -> Result<(), AppError> {
         for col in ["enabled_kimi_desktop", "enabled_kimi_cli"] {
             if Self::table_exists(conn, "mcp_servers")? {
-                Self::add_column_if_missing(conn, "mcp_servers", col, "BOOLEAN NOT NULL DEFAULT 0")?;
+                Self::add_column_if_missing(
+                    conn,
+                    "mcp_servers",
+                    col,
+                    "BOOLEAN NOT NULL DEFAULT 0",
+                )?;
             }
             if Self::table_exists(conn, "skills")? {
                 Self::add_column_if_missing(conn, "skills", col, "BOOLEAN NOT NULL DEFAULT 0")?;
@@ -1634,7 +1639,11 @@ impl Database {
             "circuit_min_requests",
             "default_cost_multiplier",
             "pricing_model_source",
-            if has_takeover { "live_takeover_active" } else { "0" },
+            if has_takeover {
+                "live_takeover_active"
+            } else {
+                "0"
+            },
             "created_at",
             "updated_at",
         ]
@@ -3376,7 +3385,7 @@ mod tests {
 
         Database::apply_schema_migrations_on_conn(&conn)?;
 
-        assert_eq!(Database::get_user_version(&conn)?, 17);
+        assert_eq!(Database::get_user_version(&conn)?, 18);
         let counts: (i64, i64, i64, i64) = conn.query_row(
             "SELECT
                 (SELECT COUNT(*) FROM proxy_request_logs WHERE data_source = 'codex_session'),

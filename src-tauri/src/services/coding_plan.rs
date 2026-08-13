@@ -10,6 +10,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 // ── 供应商检测 ──────────────────────────────────────────────
 
+#[derive(Debug, PartialEq, Eq)]
 enum CodingPlanProvider {
     Kimi,
     ZhipuCn,
@@ -24,7 +25,9 @@ enum CodingPlanProvider {
 
 fn detect_provider(base_url: &str) -> Option<CodingPlanProvider> {
     let url = base_url.to_lowercase();
-    if url.contains("api.kimi.com/coding") {
+    // Kimi For Coding：推理入口可能是 api.kimi.com/coding 或 agent-gw.kimi.com/coding，
+    // 用量查询统一走 api.kimi.com/coding/v1/usages（见 query_kimi）。
+    if url.contains("api.kimi.com/coding") || url.contains("agent-gw.kimi.com") {
         Some(CodingPlanProvider::Kimi)
     } else if url.contains("open.bigmodel.cn") || url.contains("bigmodel.cn") {
         Some(CodingPlanProvider::ZhipuCn)
@@ -100,7 +103,8 @@ fn make_error(msg: String) -> SubscriptionQuota {
 // ── Kimi For Coding ─────────────────────────────────────────
 
 async fn query_kimi(api_key: &str) -> Result<SubscriptionQuota, String> {
-    let client = crate::proxy::http_client::get();
+    // 国产官方端点：绕过全局出站代理直连。
+    let client = crate::proxy::http_client::get_direct();
 
     let resp = client
         .get("https://api.kimi.com/coding/v1/usages")
@@ -314,7 +318,8 @@ fn zhipu_quota_base(base_url: &str) -> &'static str {
 }
 
 async fn query_zhipu(base_url: &str, api_key: &str) -> Result<SubscriptionQuota, String> {
-    let client = crate::proxy::http_client::get();
+    // 国产官方端点：绕过全局出站代理直连。
+    let client = crate::proxy::http_client::get_direct();
     let url = format!(
         "{}/api/monitor/usage/quota/limit",
         zhipu_quota_base(base_url)
@@ -408,7 +413,9 @@ fn zhipu_quota_from_body(body: &serde_json::Value) -> SubscriptionQuota {
 // ── MiniMax ─────────────────────────────────────────────────
 
 async fn query_minimax(api_key: &str, is_cn: bool) -> Result<SubscriptionQuota, String> {
-    let client = crate::proxy::http_client::get();
+    // 国产官方端点：绕过全局出站代理直连（CN 与 EN 站点均为 MiniMax 官方）。
+    let _ = is_cn;
+    let client = crate::proxy::http_client::get_direct();
 
     let api_domain = if is_cn {
         "api.minimaxi.com"
@@ -896,7 +903,7 @@ async fn volcengine_openapi_call(
     secret_access_key: &str,
     action: &str,
 ) -> VolcCall {
-    let client = crate::proxy::http_client::get();
+    let client = crate::proxy::http_client::get_direct();
     // canonical query 同时用于签名与实际 URL，确保两者逐字一致（否则签名不匹配）。
     let canonical_query = volcengine_canonical_query(action, region);
     let url = format!("https://{VOLCENGINE_OPENAPI_HOST}/?{canonical_query}");
@@ -1210,7 +1217,8 @@ async fn query_zhipu_team_at(
     organization_id: &str,
     project_id: &str,
 ) -> Result<SubscriptionQuota, String> {
-    let client = crate::proxy::http_client::get();
+    // 智谱团队版同样是国产官方端点：绕过全局出站代理直连。
+    let client = crate::proxy::http_client::get_direct();
     let url = format!("{quota_url_base}?type=2");
 
     let resp = client
@@ -1337,12 +1345,31 @@ pub async fn get_coding_plan_quota(
 #[cfg(test)]
 mod tests {
     use super::{
-        parse_afp_tiers, parse_coding_plan_tiers, parse_minimax_tiers, parse_zhipu_token_tiers,
-        query_zhipu_team_at, volcengine_canonical_query, volcengine_is_auth_error_code,
-        volcengine_region, volcengine_response_error, volcengine_sign, zhipu_quota_base,
-        TIER_FIVE_HOUR, TIER_MONTHLY, TIER_WEEKLY_LIMIT,
+        detect_provider, parse_afp_tiers, parse_coding_plan_tiers, parse_minimax_tiers,
+        parse_zhipu_token_tiers, query_zhipu_team_at, volcengine_canonical_query,
+        volcengine_is_auth_error_code, volcengine_region, volcengine_response_error,
+        volcengine_sign, zhipu_quota_base, CodingPlanProvider, TIER_FIVE_HOUR, TIER_MONTHLY,
+        TIER_WEEKLY_LIMIT,
     };
     use serde_json::json;
+
+    #[test]
+    fn detect_kimi_covers_agent_gw_and_api_hosts() {
+        // Kimi Desktop/CLI 预设的推理入口是 agent-gw.kimi.com；Claude/Codex 预设走
+        // api.kimi.com/coding。两者都必须命中 Kimi 套餐查询。
+        assert_eq!(
+            detect_provider("https://agent-gw.kimi.com/coding/v1"),
+            Some(CodingPlanProvider::Kimi)
+        );
+        assert_eq!(
+            detect_provider("https://api.kimi.com/coding/v1"),
+            Some(CodingPlanProvider::Kimi)
+        );
+        assert_eq!(
+            detect_provider("https://api.kimi.com/coding/"),
+            Some(CodingPlanProvider::Kimi)
+        );
+    }
 
     #[test]
     fn zhipu_new_plan_two_tiers_sorted_by_reset_time() {

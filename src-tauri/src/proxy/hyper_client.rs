@@ -114,7 +114,11 @@ impl ProxyResponse {
         self,
     ) -> Result<(http::StatusCode, http::HeaderMap, Bytes), std::io::Error> {
         match self {
-            Self::Buffered { status, headers, body } => Ok((status, headers, body)),
+            Self::Buffered {
+                status,
+                headers,
+                body,
+            } => Ok((status, headers, body)),
             Self::Hyper(r) => {
                 let (parts, body) = r.into_parts();
                 let body = http_body_util::BodyExt::collect(body)
@@ -132,7 +136,11 @@ impl ProxyResponse {
                     .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
                 Ok((status, headers, body))
             }
-            Self::Streamed { status, headers, mut stream } => {
+            Self::Streamed {
+                status,
+                headers,
+                mut stream,
+            } => {
                 let mut buf = Vec::new();
                 while let Some(chunk) = stream.next().await {
                     let chunk = chunk?;
@@ -174,30 +182,30 @@ impl ProxyResponse {
         model_name: String,
     ) -> Self {
         // 提取上游流式 body 为字节 Stream
-        let upstream_stream: std::pin::Pin<Box<dyn Stream<Item = Result<Bytes, std::io::Error>> + Send>> =
-            match response {
-                ProxyResponse::Hyper(r) => {
-                    let (_, body) = r.into_parts();
-                    Box::pin(
-                        http_body_util::BodyExt::into_data_stream(body)
-                            .map(|result| {
-                                result.map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))
-                            }),
-                    )
-                }
-                ProxyResponse::Reqwest(r) => {
-                    let stream = r.bytes_stream().map(|result| {
+        let upstream_stream: std::pin::Pin<
+            Box<dyn Stream<Item = Result<Bytes, std::io::Error>> + Send>,
+        > = match response {
+            ProxyResponse::Hyper(r) => {
+                let (_, body) = r.into_parts();
+                Box::pin(
+                    http_body_util::BodyExt::into_data_stream(body).map(|result| {
                         result.map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))
-                    });
-                    Box::pin(stream)
-                }
-                ProxyResponse::Streamed { stream, .. } => stream,
-                ProxyResponse::Buffered { body, .. } => {
-                    // 已经是完整 body，包装成单元素流
-                    let chunk = Ok(body);
-                    Box::pin(futures::stream::once(async move { chunk }))
-                }
-            };
+                    }),
+                )
+            }
+            ProxyResponse::Reqwest(r) => {
+                let stream = r.bytes_stream().map(|result| {
+                    result.map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))
+                });
+                Box::pin(stream)
+            }
+            ProxyResponse::Streamed { stream, .. } => stream,
+            ProxyResponse::Buffered { body, .. } => {
+                // 已经是完整 body，包装成单元素流
+                let chunk = Ok(body);
+                Box::pin(futures::stream::once(async move { chunk }))
+            }
+        };
 
         let chat_id = format!("chatcmpl-{}", chat_id_suffix);
         let created = chrono::Utc::now().timestamp();
@@ -1160,10 +1168,7 @@ impl AnthropicSseToChatSse {
             None => return outputs,
         };
 
-        let event_type = data
-            .get("type")
-            .and_then(|v| v.as_str())
-            .unwrap_or("");
+        let event_type = data.get("type").and_then(|v| v.as_str()).unwrap_or("");
 
         match event_type {
             "message_start" => {
@@ -1183,10 +1188,7 @@ impl AnthropicSseToChatSse {
                 }
             }
             "content_block_start" => {
-                let index = data
-                    .get("index")
-                    .and_then(|v| v.as_i64())
-                    .unwrap_or(0);
+                let index = data.get("index").and_then(|v| v.as_i64()).unwrap_or(0);
                 let block = data.get("content_block").cloned().unwrap_or(json!({}));
                 let block_type = block
                     .get("type")
@@ -1225,15 +1227,9 @@ impl AnthropicSseToChatSse {
                 }
             }
             "content_block_delta" => {
-                let index = data
-                    .get("index")
-                    .and_then(|v| v.as_i64())
-                    .unwrap_or(0);
+                let index = data.get("index").and_then(|v| v.as_i64()).unwrap_or(0);
                 let delta = data.get("delta").cloned().unwrap_or(json!({}));
-                let delta_type = delta
-                    .get("type")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("");
+                let delta_type = delta.get("type").and_then(|v| v.as_str()).unwrap_or("");
 
                 match delta_type {
                     "thinking_delta" => {
@@ -1260,10 +1256,7 @@ impl AnthropicSseToChatSse {
                 }
             }
             "content_block_stop" => {
-                let index = data
-                    .get("index")
-                    .and_then(|v| v.as_i64())
-                    .unwrap_or(0);
+                let index = data.get("index").and_then(|v| v.as_i64()).unwrap_or(0);
                 // 如果是 tool_use block，发送累积的 arguments
                 if let Some(block_type) = self.block_types.get(&index) {
                     if block_type == "tool_use" {

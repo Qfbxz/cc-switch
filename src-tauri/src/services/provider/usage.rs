@@ -215,6 +215,36 @@ pub async fn test_usage_script(
     // explicit values win, empty ones fall back to the provider config.
     let (api_key, base_url) = resolve_script_credentials(&app_type, provider, api_key, base_url);
 
+    // 本地模型 token 用量：不跑 JS 脚本，直接读代理自身记录（与
+    // query_provider_usage_inner 的 LOCAL_TOKENS 分支同源）。
+    if template_type == Some("local_tokens") {
+        let usage = state
+            .db
+            .get_provider_token_usage_today(provider_id, app_type.as_str())
+            .map_err(|e| AppError::Database(format!("Failed to query local token usage: {e}")))?;
+        let total = usage.input_tokens + usage.output_tokens;
+        return Ok(UsageResult {
+            success: true,
+            data: Some(vec![UsageData {
+                plan_name: None,
+                remaining: None,
+                total: None,
+                used: Some(total as f64),
+                unit: Some("tokens".to_string()),
+                is_valid: Some(true),
+                invalid_message: None,
+                extra: Some(format!(
+                    "{{\"requests\":{},\"input\":{},\"output\":{},\"cacheRead\":{}}}",
+                    usage.request_count,
+                    usage.input_tokens,
+                    usage.output_tokens,
+                    usage.cache_read_tokens
+                )),
+            }]),
+            error: None,
+        });
+    }
+
     execute_and_format_usage_result(
         script_code,
         &api_key,

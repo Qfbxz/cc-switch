@@ -126,6 +126,9 @@ const generatePresetTemplates = (
 
   // 官方订阅额度查询不需要脚本，使用 CLI/OAuth 凭据调用官方 API
   [TEMPLATE_TYPES.OFFICIAL_SUBSCRIPTION]: "",
+
+  // 本地模型 token 用量：不查上游，读代理自身记录（专用 Rust 查询）
+  [TEMPLATE_TYPES.LOCAL_TOKENS]: "",
 });
 
 // 模板名称国际化键映射
@@ -138,6 +141,7 @@ const TEMPLATE_NAME_KEYS: Record<string, string> = {
   [TEMPLATE_TYPES.BALANCE]: "usageScript.templateBalance",
   [TEMPLATE_TYPES.OFFICIAL_SUBSCRIPTION]:
     "usageScript.templateOfficialSubscription",
+  [TEMPLATE_TYPES.LOCAL_TOKENS]: "usageScript.templateLocalTokens",
 };
 
 /** 官方余额查询供应商检测 */
@@ -157,6 +161,23 @@ const BALANCE_PROVIDERS = [
 function detectBalanceProvider(baseUrl: string | undefined): boolean {
   if (!baseUrl) return false;
   return BALANCE_PROVIDERS.some((bp) => bp.pattern.test(baseUrl));
+}
+
+/**
+ * 本地模型 / 免费套餐供应商检测：base_url 指向本机（LM-Studio / Ollama）或
+ * OpenCode Zen 等无余额 API 的免费套餐。用量查询走 LOCAL_TOKENS（读代理 token 日志）。
+ * 与 `codingPlanProviders.ts::isLocalModelBaseUrl` 保持同效。
+ */
+function isLocalModelProvider(baseUrl: string | undefined): boolean {
+  if (!baseUrl) return false;
+  const url = baseUrl.toLowerCase();
+  return (
+    /^https?:\/\/(127\.0\.0\.1|localhost|0\.0\.0\.0|\[::1\])(:\d+)?(\/|$)/.test(
+      url,
+    ) ||
+    /lmstudio|ollama|:1234\b|:11434\b/.test(url) ||
+    /opencode\.ai\/zen\b/.test(url)
+  );
 }
 
 function isOfficialSubscriptionProvider(provider: Provider, appId: AppId) {
@@ -196,6 +217,7 @@ const NATIVE_USAGE_TEMPLATES = new Set<string>([
   TEMPLATE_TYPES.TOKEN_PLAN,
   TEMPLATE_TYPES.BALANCE,
   TEMPLATE_TYPES.OFFICIAL_SUBSCRIPTION,
+  TEMPLATE_TYPES.LOCAL_TOKENS,
 ]);
 
 const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
@@ -276,6 +298,12 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
           };
         } else if (appId === "hermes") {
           // Hermes: settingsConfig 顶层扁平（snake_case，对应 config.yaml）
+          return {
+            apiKey: (config as any).api_key,
+            baseUrl: (config as any).base_url,
+          };
+        } else if (appId === "kimi-desktop" || appId === "kimi-cli") {
+          // Kimi Desktop/CLI：与 Hermes 同构，settingsConfig 顶层扁平（snake_case）
           return {
             apiKey: (config as any).api_key,
             baseUrl: (config as any).base_url,
@@ -447,6 +475,10 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
       if (detectBalanceProvider(providerCredentials.baseUrl)) {
         return TEMPLATE_TYPES.BALANCE;
       }
+      // 新配置：本地模型（LM-Studio/Ollama/localhost）→ 读代理 token 用量
+      if (isLocalModelProvider(providerCredentials.baseUrl)) {
+        return TEMPLATE_TYPES.LOCAL_TOKENS;
+      }
       // 默认使用 GENERAL（与默认代码模板一致）
       return TEMPLATE_TYPES.GENERAL;
     },
@@ -544,6 +576,7 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
                 invalid: t("usage.invalid"),
                 remaining: t("usage.remaining"),
                 used: t("usage.used"),
+                noData: t("usage.noData", { defaultValue: "无数据" }),
               }),
             )
             .join(", ");
@@ -654,7 +687,12 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
         script.baseUrl,
         script.accessToken,
         script.userId,
-        selectedTemplate as "custom" | "general" | "newapi" | undefined,
+        selectedTemplate as
+          | "custom"
+          | "general"
+          | "newapi"
+          | "local_tokens"
+          | undefined,
       );
       if (result.success && result.data && result.data.length > 0) {
         const summary = result.data
@@ -663,6 +701,7 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
               invalid: t("usage.invalid"),
               remaining: t("usage.remaining"),
               used: t("usage.used"),
+              noData: t("usage.noData", { defaultValue: "无数据" }),
             }),
           )
           .join(", ");

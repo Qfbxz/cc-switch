@@ -111,8 +111,16 @@ pub struct ToolVersion {
     wsl_distro: Option<String>,
 }
 
-const VALID_TOOLS: [&str; 7] = [
-    "claude", "codex", "gemini", "grok", "opencode", "openclaw", "hermes",
+const VALID_TOOLS: [&str; 9] = [
+    "claude",
+    "codex",
+    "gemini",
+    "grok",
+    "opencode",
+    "openclaw",
+    "hermes",
+    "kimi-cli",
+    "kimi-desktop",
 ];
 
 #[derive(Debug, Clone, serde::Deserialize)]
@@ -433,6 +441,8 @@ fn tool_display_name(tool: &str) -> &'static str {
         "opencode" => "OpenCode",
         "openclaw" => "OpenClaw",
         "hermes" => "Hermes",
+        "kimi-cli" => "Kimi CLI",
+        "kimi-desktop" => "Kimi Desktop",
         _ => "Unknown",
     }
 }
@@ -513,6 +523,7 @@ fn npm_install_command_for(tool: &str) -> Option<&'static str> {
         "grok" => Some("npm i -g @xai-official/grok@latest"),
         "opencode" => Some("npm i -g opencode-ai@latest"),
         "openclaw" => Some("npm i -g openclaw@latest"),
+        "kimi-cli" => Some("npm i -g @moonshot-ai/kimi-code@latest"),
         _ => None,
     }
 }
@@ -807,6 +818,10 @@ async fn get_single_tool_version_impl(
         }
         "openclaw" => fetch_npm_latest_for_tool(&client, "openclaw", tool, local).await,
         "hermes" => fetch_pypi_latest_version(&client, "hermes-agent").await,
+        "kimi-cli" => {
+            fetch_npm_latest_for_tool(&client, "@moonshot-ai/kimi-code", tool, local).await
+        }
+        // Kimi Desktop 是桌面应用（非 npm/pypi 包），不在此查最新版；用户通过官网下载升级。
         _ => None,
     };
 
@@ -1502,12 +1517,15 @@ fn grok_extra_search_paths(
 }
 
 fn tool_executable_candidates(tool: &str, dir: &Path) -> Vec<std::path::PathBuf> {
+    // 多数工具的二进制名与 tool 标识相同；Kimi CLI 的 npm 包 @moonshot-ai/kimi-code
+    // 安装出的命令是 `kimi-code`（不是 `kimi-cli`），这里统一映射。
+    let bin = binary_name_for(tool);
     #[cfg(target_os = "windows")]
     {
-        let extensionless = dir.join(tool);
+        let extensionless = dir.join(bin);
         let mut candidates = vec![
-            dir.join(format!("{tool}.cmd")),
-            dir.join(format!("{tool}.exe")),
+            dir.join(format!("{bin}.cmd")),
+            dir.join(format!("{bin}.exe")),
         ];
         if windows_runnable_sibling_for_extensionless_tool(&extensionless).is_none() {
             candidates.push(extensionless);
@@ -1517,7 +1535,16 @@ fn tool_executable_candidates(tool: &str, dir: &Path) -> Vec<std::path::PathBuf>
 
     #[cfg(not(target_os = "windows"))]
     {
-        vec![dir.join(tool)]
+        vec![dir.join(bin)]
+    }
+}
+
+/// 工具标识 → 实际可执行文件名。绝大多数工具两者相同；Kimi CLI 的命令是 `kimi-code`。
+fn binary_name_for(tool: &str) -> &str {
+    match tool {
+        "kimi-cli" => "kimi-code",
+        "kimi-desktop" => "kimi-desktop",
+        other => other,
     }
 }
 
@@ -2113,6 +2140,7 @@ fn npm_package_for(tool: &str) -> Option<&'static str> {
         "grok" => Some("@xai-official/grok"),
         "opencode" => Some("opencode-ai"),
         "openclaw" => Some("openclaw"),
+        "kimi-cli" => Some("@moonshot-ai/kimi-code"),
         _ => None,
     }
 }
@@ -6132,6 +6160,20 @@ mod tests {
         let candidates = tool_executable_candidates("opencode", &dir);
 
         assert_eq!(candidates, vec![PathBuf::from("/usr/local/bin/opencode")]);
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    #[test]
+    fn tool_executable_candidates_kimi_cli_maps_to_kimi_code_binary() {
+        // Kimi CLI 的 npm 包 @moonshot-ai/kimi-code 安装出的命令是 kimi-code，
+        // 不是 kimi-cli；探测必须找对二进制名才能发现安装。
+        let dir = PathBuf::from("/usr/local/bin");
+        let candidates = tool_executable_candidates("kimi-cli", &dir);
+        assert_eq!(candidates, vec![PathBuf::from("/usr/local/bin/kimi-code")]);
+        assert_eq!(binary_name_for("kimi-cli"), "kimi-code");
+        assert_eq!(binary_name_for("kimi-desktop"), "kimi-desktop");
+        // 未特别映射的工具：二进制名 == 工具名
+        assert_eq!(binary_name_for("claude"), "claude");
     }
 
     #[cfg(target_os = "windows")]

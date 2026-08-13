@@ -1167,15 +1167,17 @@ impl RequestForwarder {
         if matches!(app_type, AppType::KimiDesktop | AppType::KimiCli) {
             const KIMI_MAX_TOKENS_CAP: u64 = 65536;
             // 兼容数字和字符串类型的 max_tokens
-            let current_max = body
-                .get("max_tokens")
-                .and_then(|v| {
-                    v.as_u64()
-                        .or_else(|| v.as_str().and_then(|s| s.parse::<u64>().ok()))
-                });
+            let current_max = body.get("max_tokens").and_then(|v| {
+                v.as_u64()
+                    .or_else(|| v.as_str().and_then(|s| s.parse::<u64>().ok()))
+            });
             if let Some(n) = current_max {
                 if n > KIMI_MAX_TOKENS_CAP {
-                    log::info!("[Kimi-Debug] max_tokens 上限: {} → {}", n, KIMI_MAX_TOKENS_CAP);
+                    log::info!(
+                        "[Kimi-Debug] max_tokens 上限: {} → {}",
+                        n,
+                        KIMI_MAX_TOKENS_CAP
+                    );
                     body["max_tokens"] = Value::from(KIMI_MAX_TOKENS_CAP);
                 } else {
                     // 确保是数字类型（防止字符串类型导致上游解析失败）
@@ -1197,8 +1199,7 @@ impl RequestForwarder {
             // Kimi Desktop/CLI：客户端发的 model 是内部名（如 k2d6-agent、auto），
             // 上游供应商不认识。如果 apply_model_mapping 没有映射（mapped_model=None），
             // 强制替换为 provider 配置的默认 model。
-            if mapped_model.is_none()
-                && matches!(app_type, AppType::KimiDesktop | AppType::KimiCli)
+            if mapped_model.is_none() && matches!(app_type, AppType::KimiDesktop | AppType::KimiCli)
             {
                 if let Some(default_model) = provider
                     .settings_config
@@ -1206,8 +1207,13 @@ impl RequestForwarder {
                     .and_then(|v| v.as_str())
                     .filter(|s| !s.is_empty())
                 {
-                    let orig = mapped_body.get("model").and_then(|v| v.as_str()).unwrap_or("");
-                    log::info!("[Kimi-ModelMapper] {orig} → {default_model}（强制使用供应商默认模型）");
+                    let orig = mapped_body
+                        .get("model")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("");
+                    log::info!(
+                        "[Kimi-ModelMapper] {orig} → {default_model}（强制使用供应商默认模型）"
+                    );
                     mapped_body["model"] = Value::from(default_model);
                 }
             }
@@ -1459,7 +1465,6 @@ impl RequestForwarder {
         } else {
             adapter.build_url(&base_url, &effective_endpoint)
         };
-
 
         // 记录映射后的出站模型名（此时 mapped_body 已完成接管映射 / [1m] 剥离 /
         // Copilot 归一化）。格式转换后若 body 仍带 model 字段会在下方刷新覆盖；
@@ -2276,6 +2281,7 @@ impl RequestForwarder {
             provider,
             resolved_claude_api_format.as_deref(),
             is_copilot,
+            &base_url,
         );
 
         // 发送请求
@@ -3327,6 +3333,7 @@ fn should_preserve_exact_header_case(
     provider: &Provider,
     resolved_claude_api_format: Option<&str>,
     is_copilot: bool,
+    base_url: &str,
 ) -> bool {
     if matches!(adapter_name, "Codex" | "Gemini") {
         return false;
@@ -3336,7 +3343,42 @@ fn should_preserve_exact_header_case(
         return false;
     }
 
+    // 官方直连端点（Anthropic / DeepSeek / MiniMax / Zhipu / Kimi …）不做 header
+    // 指纹校验，走 reqwest 连接池复用 TCP+TLS，避免 raw-write path 每次请求都
+    // 重新握手导致的频繁连接失败（DeepSeek/MiniMax 的 /anthropic 端点对新建连接
+    // 速率敏感，无连接池时易触发上游限流/握手失败）。只有第三方中转网关才需要
+    // 精确 header 大小写+顺序来通过 "Claude Code only" 指纹检查。
+    if is_official_anthropic_endpoint(base_url) {
+        return false;
+    }
+
     matches!(resolved_claude_api_format, None | Some("anthropic"))
+}
+
+/// 判断 base_url 是否指向官方（非中转）API 端点。官方端点遵循 HTTP 规范
+/// （header 大小写不敏感），不需要 raw-write 的精确 header 保留，可以安全走
+/// reqwest 连接池。第三方中转网关返回 false，继续走 raw-write 保指纹。
+fn is_official_anthropic_endpoint(base_url: &str) -> bool {
+    let host = base_url.trim().to_ascii_lowercase();
+    // 先剥掉 scheme
+    let host = host
+        .strip_prefix("https://")
+        .or_else(|| host.strip_prefix("http://"))
+        .unwrap_or(&host);
+    // 只取 host 部分（到第一个 / 之前）
+    let host = host.split('/').next().unwrap_or(host);
+    const OFFICIAL_HOSTS: &[&str] = &[
+        "api.anthropic.com",
+        "api.deepseek.com",
+        "api.minimaxi.com",
+        "api.minimax.io",
+        "open.bigmodel.cn",
+        "api.z.ai",
+        "api.kimi.com",
+        "api.moonshot.cn",
+        "api.moonshot.ai",
+    ];
+    OFFICIAL_HOSTS.contains(&host)
 }
 
 fn is_streaming_request(endpoint: &str, body: &Value, headers: &axum::http::HeaderMap) -> bool {
@@ -4128,25 +4170,61 @@ mod tests {
     #[test]
     fn exact_header_case_preserved_for_native_claude_only() {
         let provider = test_provider_with_type(None);
-
+        // 第三方中转网关（非官方端点）需要保 header 指纹 → true
         assert!(should_preserve_exact_header_case(
             "Claude",
             &provider,
             Some("anthropic"),
-            false
+            false,
+            "https://gw.example-relay.com/v1/messages"
         ));
         assert!(!should_preserve_exact_header_case(
             "Claude",
             &provider,
             Some("openai_responses"),
-            false
+            false,
+            "https://gw.example-relay.com/v1/messages"
         ));
         assert!(!should_preserve_exact_header_case(
-            "Codex", &provider, None, false
+            "Codex",
+            &provider,
+            None,
+            false,
+            "https://api.example.com"
         ));
         assert!(!should_preserve_exact_header_case(
-            "Gemini", &provider, None, false
+            "Gemini",
+            &provider,
+            None,
+            false,
+            "https://api.example.com"
         ));
+    }
+
+    #[test]
+    fn exact_header_case_skipped_for_official_endpoints() {
+        let provider = test_provider_with_type(None);
+        // 官方端点不做指纹校验，走 reqwest 连接池
+        for official in [
+            "https://api.anthropic.com/v1/messages",
+            "https://api.deepseek.com/anthropic",
+            "https://api.minimaxi.com/anthropic",
+            "https://api.minimax.io/anthropic",
+            "https://open.bigmodel.cn/api/anthropic",
+            "https://api.z.ai/api/anthropic",
+            "https://api.kimi.com/anthropic",
+        ] {
+            assert!(
+                !should_preserve_exact_header_case(
+                    "Claude",
+                    &provider,
+                    Some("anthropic"),
+                    false,
+                    official
+                ),
+                "{official} 应走连接池（不需要 raw-write）"
+            );
+        }
     }
 
     #[test]
@@ -4158,13 +4236,15 @@ mod tests {
             "Claude",
             &codex_oauth,
             Some("openai_responses"),
-            false
+            false,
+            "https://api.example.com"
         ));
         assert!(!should_preserve_exact_header_case(
             "Claude",
             &copilot,
             Some("openai_chat"),
-            true
+            true,
+            "https://api.example.com"
         ));
     }
 

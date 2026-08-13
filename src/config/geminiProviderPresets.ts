@@ -482,6 +482,24 @@ export const geminiProviderPresets: GeminiProviderPreset[] = [
     category: "third_party",
   },
   {
+    name: "OpenCode Go",
+    websiteUrl: "https://opencode.ai/go",
+    apiKeyUrl: "https://opencode.ai/go?ref=2YTRG2NGTX",
+    partnerPromotionKey: "opencode_go",
+    settingsConfig: {
+      env: {
+        GOOGLE_GEMINI_BASE_URL: "https://opencode.ai/zen/go",
+        GEMINI_MODEL: "deepseek-v4-flash",
+      },
+    },
+    baseURL: "https://opencode.ai/zen/go",
+    model: "deepseek-v4-flash",
+    description: "OpenCode Zen 免费套餐 (OpenAI 兼容端点)",
+    category: "third_party",
+    icon: "opencode",
+    iconColor: "#211E1E",
+  },
+  {
     name: "自定义",
     websiteUrl: "",
     settingsConfig: {

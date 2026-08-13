@@ -10,7 +10,10 @@ import type {
   OpenClawDefaultModel,
 } from "@/types";
 import type { OpenClawSuggestedDefaults } from "@/config/openclawProviderPresets";
-import { injectCodingPlanUsageScript } from "@/config/codingPlanProviders";
+import {
+  injectCodingPlanUsageScript,
+  injectLocalTokensUsageScript,
+} from "@/config/codingPlanProviders";
 import {
   useAddProviderMutation,
   useUpdateProviderMutation,
@@ -87,7 +90,10 @@ export function useProviderActions(
         ensureGrokBuildOfficialSeed?: boolean;
       },
     ) => {
-      const enhanced = injectCodingPlanUsageScript(activeApp, provider);
+      const enhanced = injectLocalTokensUsageScript(
+        activeApp,
+        injectCodingPlanUsageScript(activeApp, provider),
+      );
       await addProviderMutation.mutateAsync(enhanced);
 
       // OpenClaw: register models to allowlist after adding provider

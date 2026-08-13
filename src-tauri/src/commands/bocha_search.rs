@@ -14,9 +14,7 @@ pub fn get_bocha_search_settings() -> Option<BochaSearchSettings> {
 
 /// 保存 Bocha 搜索设置（传 None 清除）。
 #[tauri::command]
-pub fn save_bocha_search_settings(
-    settings: Option<BochaSearchSettings>,
-) -> Result<(), AppError> {
+pub fn save_bocha_search_settings(settings: Option<BochaSearchSettings>) -> Result<(), AppError> {
     settings::set_bocha_search_settings(settings)
 }
 

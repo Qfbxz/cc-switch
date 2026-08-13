@@ -457,17 +457,13 @@ pub async fn sync_lmstudio_models_to_kimi(
     base_url: Option<String>,
     provider_type: Option<String>,
 ) -> Result<Vec<String>, String> {
-    let app_type = crate::app_config::AppType::from_str(&app)
-        .map_err(|e| format!("无效的应用类型: {e}"))?;
+    let app_type =
+        crate::app_config::AppType::from_str(&app).map_err(|e| format!("无效的应用类型: {e}"))?;
 
     let ptype = provider_type.unwrap_or_else(|| "anthropic".to_string());
 
-    crate::kimi_config::sync_lmstudio_models_to_kimi(
-        &app_type,
-        base_url.as_deref(),
-        &ptype,
-    )
-    .map_err(|e| e.to_string())
+    crate::kimi_config::sync_lmstudio_models_to_kimi(&app_type, base_url.as_deref(), &ptype)
+        .map_err(|e| e.to_string())
 }
 
 /// 通用：把指定 provider 的模型同步到 Kimi config.toml。
@@ -487,8 +483,8 @@ pub async fn sync_provider_models_to_kimi(
     provider_type: Option<String>,
     filter: Option<String>,
 ) -> Result<Vec<String>, String> {
-    let app_type = crate::app_config::AppType::from_str(&app)
-        .map_err(|e| format!("无效的应用类型: {e}"))?;
+    let app_type =
+        crate::app_config::AppType::from_str(&app).map_err(|e| format!("无效的应用类型: {e}"))?;
 
     let ptype = provider_type.unwrap_or_else(|| "openai".to_string());
 

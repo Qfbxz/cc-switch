@@ -2503,8 +2503,10 @@ impl ProxyService {
                 .map_err(|e| format!("序列化 Codex 配置失败: {e}"))?,
             AppType::GrokBuild => serde_json::to_string(&effective_settings)
                 .map_err(|e| format!("序列化 Grok Build 配置失败: {e}"))?,
-            AppType::KimiDesktop | AppType::KimiCli => serde_json::to_string(&effective_settings)
-                .map_err(|e| format!("序列化 Kimi 配置失败: {e}"))?,
+            AppType::KimiDesktop | AppType::KimiCli => {
+                serde_json::to_string(&effective_settings)
+                    .map_err(|e| format!("序列化 Kimi 配置失败: {e}"))?
+            }
             AppType::Gemini => {
                 // Gemini takeover 仅修改 .env；settings.json（含 mcpServers）保持原样。
                 let env_backup = if let Some(env) = effective_settings.get("env") {
@@ -2707,11 +2709,9 @@ impl ProxyService {
                 .and_then(|v| v.as_str())
                 .unwrap_or("openai");
             let proxy_origin = "http://127.0.0.1:15721".to_string();
-            if let Err(e) = crate::kimi_config::update_cc_switch_type(
-                &app_type_enum,
-                wire_api,
-                &proxy_origin,
-            ) {
+            if let Err(e) =
+                crate::kimi_config::update_cc_switch_type(&app_type_enum, wire_api, &proxy_origin)
+            {
                 log::warn!("热切换：更新 cc-switch type 失败: {e}");
             }
         }
@@ -3088,10 +3088,11 @@ impl ProxyService {
         // limitation (restore-of-deleted-provider-backup only).
         let prepared_cfg = config_str
             .map(|cfg| {
-                crate::codex_config::prepare_codex_live_config_text_with_optional_catalog(
+                crate::codex_config::prepare_codex_live_config_text_with_optional_catalog_ext(
                     config,
                     cfg,
                     crate::codex_config::CodexCatalogToolProfile::ProxyChat,
+                    false, // 还原快照备份：不兜底，保留备份里已有的 model_catalog_json 指针
                 )
             })
             .transpose()
@@ -3175,18 +3176,14 @@ impl ProxyService {
             .ok_or_else(|| "Kimi 配置缺少 config 字段".to_string())?;
         let dir = crate::kimi_config::get_kimi_dir(app_type);
         let path = match app_type {
-            AppType::KimiDesktop => {
-                crate::kimi_config::get_kimi_desktop_agent_config_path()
-            }
+            AppType::KimiDesktop => crate::kimi_config::get_kimi_desktop_agent_config_path(),
             AppType::KimiCli => crate::kimi_config::get_kimi_cli_config_path(),
             _ => return Err("非 Kimi 应用".to_string()),
         };
         // agentFile 的父目录可能不在 daimon-share 根下，用 path.parent()
         let target_dir = path.parent().unwrap_or(&dir);
-        std::fs::create_dir_all(target_dir)
-            .map_err(|e| format!("创建 Kimi 配置目录失败: {e}"))?;
-        std::fs::write(&path, config_text)
-            .map_err(|e| format!("写入 Kimi 配置失败: {e}"))?;
+        std::fs::create_dir_all(target_dir).map_err(|e| format!("创建 Kimi 配置目录失败: {e}"))?;
+        std::fs::write(&path, config_text).map_err(|e| format!("写入 Kimi 配置失败: {e}"))?;
         Ok(())
     }
 
@@ -3198,10 +3195,7 @@ impl ProxyService {
     /// - 选其他模型（deepseek/glm 等）→ 直连，不走代理
     ///
     /// 这样完全不影响 Kimi 原有的模型选择逻辑。
-    fn apply_kimi_takeover_fields(
-        config_text: &str,
-        proxy_base_url: &str,
-    ) -> String {
+    fn apply_kimi_takeover_fields(config_text: &str, proxy_base_url: &str) -> String {
         // 先移除旧的 cc-switch 段（避免重复追加）
         let cleaned = Self::remove_cc_switch_sections(config_text);
 
@@ -3225,9 +3219,7 @@ impl ProxyService {
         out.push_str("provider = \"cc-switch\"\n");
         out.push_str("model = \"auto\"\n");
         out.push_str("max_context_size = 1048576\n");
-        out.push_str(
-            "capabilities = [\"thinking\", \"tool_use\", \"image_in\", \"video_in\"]\n",
-        );
+        out.push_str("capabilities = [\"thinking\", \"tool_use\", \"image_in\", \"video_in\"]\n");
         out.push_str("display_name = \"CC Switch（代理路由）\"\n");
 
         out
@@ -5588,7 +5580,9 @@ model = "glm-5.2"
         assert!(output.contains("base_url = \"https://open.bigmodel.cn/api/anthropic\""));
         assert!(output.contains("api_key = \"real-key-12345\""));
         // cc-switch 用 PROXY_MANAGED，但原有 glm 段的 api_key 应保持 real-key
-        assert!(output.contains("[providers.glm]\ntype = \"anthropic\"\napi_key = \"real-key-12345\""));
+        assert!(
+            output.contains("[providers.glm]\ntype = \"anthropic\"\napi_key = \"real-key-12345\"")
+        );
     }
 
     #[test]
@@ -5607,7 +5601,8 @@ model = "auto"
 [providers.glm]
 type = "anthropic"
 "#;
-        let output = ProxyService::apply_kimi_takeover_fields(input, "http://127.0.0.1:15721/kimi/v1");
+        let output =
+            ProxyService::apply_kimi_takeover_fields(input, "http://127.0.0.1:15721/kimi/v1");
 
         // cc-switch 段只出现一次（provider + model 各一次）
         let count = output.matches("[providers.\"cc-switch\"]").count();

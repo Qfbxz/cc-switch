@@ -186,9 +186,18 @@ export interface UsageRangeSelection {
  * Desktop's full usage. The backend collapses `claude-desktop → claude` in
  * every dashboard query (see `folded_app_type_sql`).
  * `opencode` / `openclaw` / `hermes` have no proxy handler at all — they
- * appear only as managed apps elsewhere.
+ * appear only as managed apps elsewhere. `kimi-desktop` / `kimi-cli` have
+ * proxy handlers (chat/completions + messages + responses) and record usage
+ * under their own `app_type`, so they get their own dashboard buckets.
  */
-export type AppType = "claude" | "codex" | "gemini" | "grokbuild" | "opencode";
+export type AppType =
+  | "claude"
+  | "codex"
+  | "gemini"
+  | "grokbuild"
+  | "opencode"
+  | "kimi-desktop"
+  | "kimi-cli";
 
 export type AppTypeFilter = "all" | AppType;
 
@@ -198,6 +207,8 @@ export const KNOWN_APP_TYPES: ReadonlyArray<AppType> = [
   "gemini",
   "grokbuild",
   "opencode",
+  "kimi-desktop",
+  "kimi-cli",
 ];
 
 /**

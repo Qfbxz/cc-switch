@@ -1199,7 +1199,25 @@ fn codex_model_catalog_from_settings(
     config_text: &str,
     profile: CodexCatalogToolProfile,
 ) -> Result<Option<Value>, AppError> {
-    let specs = codex_catalog_model_specs(settings);
+    let model_catalog_present = settings.get("modelCatalog").is_some();
+    let mut specs = codex_catalog_model_specs(settings);
+    // 兜底：仅当 modelCatalog **完全缺失**时（第三方中转预设常见，只有 TOML 里的
+    // `model = "..."`）用 config 里的默认模型补一条 catalog，让 Codex 桌面端 /model
+    // 菜单能直接选中该模型而不是只剩"自定义"。
+    // 注意：若 modelCatalog 显式为空数组（`{ "models": [] }`），说明用户主动清空了
+    // 映射——此时必须尊重用户意图、不兜底，让上层清掉 catalog 指针。
+    if specs.is_empty() && !model_catalog_present {
+        if let Some(model) = codex_top_level_model(config_text) {
+            specs.push(CodexCatalogModelSpec {
+                model,
+                display_name: None,
+                context_window: None,
+                supports_parallel_tool_calls: None,
+                input_modalities: None,
+                base_instructions: None,
+            });
+        }
+    }
     if specs.is_empty() {
         return Ok(None);
     }
@@ -1601,7 +1619,23 @@ pub fn prepare_codex_live_config_text_with_optional_catalog(
     config_text: &str,
     profile: CodexCatalogToolProfile,
 ) -> Result<String, AppError> {
-    if settings.get("modelCatalog").is_some() {
+    prepare_codex_live_config_text_with_optional_catalog_ext(settings, config_text, profile, true)
+}
+
+/// 与 [`prepare_codex_live_config_text_with_optional_catalog`] 相同，但可通过
+/// `allow_fallback` 关闭"用 config model 兜底"的行为。还原快照备份时必须关掉：
+/// 备份的 config 已经带着 `model_catalog_json` 指针，兜底会重写指针、破坏还原。
+pub fn prepare_codex_live_config_text_with_optional_catalog_ext(
+    settings: &Value,
+    config_text: &str,
+    profile: CodexCatalogToolProfile,
+    allow_fallback: bool,
+) -> Result<String, AppError> {
+    // 生成 catalog 的条件：有显式 modelCatalog；或（允许兜底时）config 里有可兜底的
+    // model（第三方中转预设常见：只有 `model = "..."`、无 modelCatalog）。
+    let has_catalog = settings.get("modelCatalog").is_some();
+    let has_fallback_model = allow_fallback && codex_top_level_model(config_text).is_some();
+    if has_catalog || has_fallback_model {
         prepare_codex_config_text_with_model_catalog(settings, config_text, profile)
     } else {
         Ok(config_text.to_string())
@@ -3532,6 +3566,48 @@ wire_api = "responses"
 "#;
 
     #[test]
+    fn catalog_falls_back_to_config_model_when_modelcatalog_absent() {
+        // 第三方中转预设常见场景：settings 里没有 modelCatalog，只有 TOML 里的
+        // `model = "..."`。之前 specs 为空 → 不生成 catalog → Codex 桌面端 /model
+        // 菜单只剩"自定义"。现在应兜底用 config 里的 model 补一条 catalog。
+        let settings = json!({}); // 无 modelCatalog
+        let config_text = r#"model = "gpt-5.6-sol"
+model_provider = "custom"
+
+[model_providers.custom]
+name = "packycode"
+base_url = "https://www.packyapi.ai/v1"
+wire_api = "chat"
+"#;
+
+        let catalog = codex_model_catalog_from_settings(
+            &settings,
+            config_text,
+            CodexCatalogToolProfile::ProxyChat,
+        )
+        .expect("fallback catalog generation should not error")
+        .expect("config model must yield a fallback catalog entry");
+
+        let models = catalog["models"].as_array().expect("models array");
+        assert_eq!(models.len(), 1, "exactly one fallback entry");
+        assert_eq!(
+            models[0]["slug"].as_str(),
+            Some("gpt-5.6-sol"),
+            "fallback entry uses config's top-level model as slug"
+        );
+    }
+
+    #[test]
+    fn catalog_returns_none_when_no_modelcatalog_and_no_config_model() {
+        // 既无 modelCatalog、config 里也没有 model → 仍然不生成 catalog（保持原行为）。
+        let settings = json!({});
+        let catalog =
+            codex_model_catalog_from_settings(&settings, "", CodexCatalogToolProfile::ProxyChat)
+                .expect("should not error");
+        assert!(catalog.is_none(), "no model source → no catalog");
+    }
+
+    #[test]
     fn deepseek_host_native_catalog_mirrors_official_entries() {
         // DeepSeek publishes an official Codex models.json (freeform
         // apply_patch + GPT-5 harness + low/high/max reasoning levels). For a
@@ -3840,10 +3916,13 @@ web_search = "disabled"
     #[test]
     fn anthropic_profile_disables_web_search_without_catalog() {
         // Regression: even when no model catalog is generated (empty/absent
-        // modelCatalog), an Anthropic provider must still disable web_search — the
-        // Responses→Anthropic transform drops the hosted tool, so leaving it on
-        // exposes a dead tool. The None-catalog branch previously always left it on.
-        let config = "model = \"claude-sonnet-4-6\"\n";
+        // modelCatalog AND no config model to fall back to), an Anthropic provider
+        // must still disable web_search — the Responses→Anthropic transform drops
+        // the hosted tool, so leaving it on exposes a dead tool. The None-catalog
+        // branch previously always left it on.
+        // 注意：config 不能带 `model = ...`，否则 catalog 兜底会生成 catalog、
+        // 不再走"无 catalog"分支。这里用空 config 确保真正命中 None-catalog 路径。
+        let config = "";
         let settings = serde_json::json!({});
 
         let anthropic = prepare_codex_config_text_with_model_catalog(

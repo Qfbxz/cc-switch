@@ -17,6 +17,7 @@ mod gemini_mcp;
 mod grok_config;
 pub mod hermes_config;
 mod init_status;
+pub mod kimi_config;
 mod lightweight;
 #[cfg(target_os = "linux")]
 mod linux_fix;
@@ -24,7 +25,6 @@ mod mcp;
 mod model_capabilities;
 mod openclaw_config;
 mod opencode_config;
-pub mod kimi_config;
 mod panic_hook;
 mod prompt;
 mod prompt_files;

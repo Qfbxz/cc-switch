@@ -30,9 +30,9 @@ mod subscription;
 mod sync_support;
 mod xai_oauth;
 
+mod bocha_search;
 mod lightweight;
 mod s3_sync;
-mod bocha_search;
 mod usage;
 mod webdav_sync;
 mod workspace;
@@ -66,10 +66,9 @@ pub use stream_check::*;
 pub use subscription::*;
 pub use xai_oauth::*;
 
+pub use bocha_search::*;
 pub use lightweight::*;
 pub use s3_sync::*;
-pub use bocha_search::*;
 pub use usage::*;
 pub use webdav_sync::*;
 pub use workspace::*;
-

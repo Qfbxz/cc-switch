@@ -629,7 +629,10 @@ pub fn chat_request_to_anthropic_request(body: Value) -> Result<Value, ProxyErro
     }
     // parallel_tool_calls → Anthropic disable_parallel_tool_use（取反映射）
     if let Some(v) = body.get("parallel_tool_calls").and_then(|v| v.as_bool()) {
-        let tc = result.get("tool_choice").cloned().unwrap_or(json!({"type": "auto"}));
+        let tc = result
+            .get("tool_choice")
+            .cloned()
+            .unwrap_or(json!({"type": "auto"}));
         if let Some(tc_obj) = tc.as_object() {
             let mut new_tc = tc_obj.clone();
             new_tc.insert("disable_parallel_tool_use".to_string(), json!(!v));
@@ -693,7 +696,10 @@ pub fn chat_request_to_anthropic_request(body: Value) -> Result<Value, ProxyErro
                 // openai 格式: {type: "function", function: {name, description, parameters}}
                 let func = t.get("function").or(Some(t))?;
                 let name = func.get("name").and_then(|n| n.as_str())?;
-                let raw_schema = func.get("parameters").cloned().unwrap_or(json!({"type": "object", "properties": {}}));
+                let raw_schema = func
+                    .get("parameters")
+                    .cloned()
+                    .unwrap_or(json!({"type": "object", "properties": {}}));
                 // 清理 schema：移除 Anthropic 不支持的 format（如 "uri"）和 $schema/$ref 等
                 let cleaned_schema = clean_schema(raw_schema);
                 Some(json!({
@@ -721,7 +727,8 @@ pub fn chat_request_to_anthropic_request(body: Value) -> Result<Value, ProxyErro
         let format_type = rf.get("type").and_then(|t| t.as_str()).unwrap_or("");
         if format_type == "json_object" || format_type == "json_schema" {
             let json_instruction = if format_type == "json_schema" {
-                let schema = rf.get("json_schema")
+                let schema = rf
+                    .get("json_schema")
                     .and_then(|s| s.get("schema"))
                     .map(|s| s.to_string())
                     .unwrap_or_default();
@@ -743,10 +750,7 @@ pub fn chat_request_to_anthropic_request(body: Value) -> Result<Value, ProxyErro
 
 /// 把单条 openai 消息转成 anthropic 消息（可能一对多，如 tool_calls 展开）
 /// `msg` 是完整的消息对象（含 role/content/tool_calls/tool_call_id 等）
-fn convert_openai_message_to_anthropic(
-    role: &str,
-    msg: &Value,
-) -> Result<Vec<Value>, ProxyError> {
+fn convert_openai_message_to_anthropic(role: &str, msg: &Value) -> Result<Vec<Value>, ProxyError> {
     let content = msg.get("content");
     let mut result = Vec::new();
 
@@ -958,10 +962,14 @@ pub fn anthropic_response_to_chat_response(body: Value) -> Result<Value, ProxyEr
                     }
                 }
                 Some("tool_use") => {
-                    let id = block.get("id").and_then(|v| v.as_str()).unwrap_or("tool_call");
+                    let id = block
+                        .get("id")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("tool_call");
                     let name = block.get("name").and_then(|v| v.as_str()).unwrap_or("");
                     let args = block.get("input").cloned().unwrap_or(json!({}));
-                    let args_str = serde_json::to_string(&args).unwrap_or_else(|_| "{}".to_string());
+                    let args_str =
+                        serde_json::to_string(&args).unwrap_or_else(|_| "{}".to_string());
                     tool_calls.push(json!({
                         "id": id,
                         "type": "function",
@@ -973,14 +981,16 @@ pub fn anthropic_response_to_chat_response(body: Value) -> Result<Value, ProxyEr
                     if let Some(thinking) = block.get("thinking").and_then(|t| t.as_str()) {
                         // 暂存到单独字段，后面合并
                         if let Some(obj) = result.as_object_mut() {
-                            obj.entry("reasoning_content").or_insert(json!(thinking.to_string()));
+                            obj.entry("reasoning_content")
+                                .or_insert(json!(thinking.to_string()));
                         }
                     }
                 }
                 Some("redacted_thinking") => {
                     // redacted_thinking → reasoning_content 占位（参考 anthropic_to_openai 的处理）
                     if let Some(obj) = result.as_object_mut() {
-                        obj.entry("reasoning_content").or_insert(json!("[redacted thinking]"));
+                        obj.entry("reasoning_content")
+                            .or_insert(json!("[redacted thinking]"));
                     }
                 }
                 _ => {}
@@ -1025,9 +1035,18 @@ pub fn anthropic_response_to_chat_response(body: Value) -> Result<Value, ProxyEr
     // usage 转换（含 cache token 精细映射）
     if let Some(usage) = body.get("usage") {
         let mut chat_usage = json!({});
-        let input_tokens = usage.get("input_tokens").and_then(|v| v.as_u64()).unwrap_or(0);
-        let cache_read = usage.get("cache_read_input_tokens").and_then(|v| v.as_u64()).unwrap_or(0);
-        let cache_creation = usage.get("cache_creation_input_tokens").and_then(|v| v.as_u64()).unwrap_or(0);
+        let input_tokens = usage
+            .get("input_tokens")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0);
+        let cache_read = usage
+            .get("cache_read_input_tokens")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0);
+        let cache_creation = usage
+            .get("cache_creation_input_tokens")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0);
 
         // prompt_tokens = input + cache_read + cache_creation（与 Anthropic 计费一致）
         let prompt_tokens = input_tokens + cache_read + cache_creation;

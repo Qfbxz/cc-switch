@@ -1519,7 +1519,9 @@
       "codex": "Codex",
       "gemini": "Gemini",
       "opencode": "OpenCode",
-      "grokbuild": "Grok Build"
+      "grokbuild": "Grok Build",
+      "kimi-desktop": "Kimi Desktop",
+      "kimi-cli": "Kimi CLI"
     },
     "rawInputLabel": "原始",
     "rebuildCodex": {
@@ -1553,6 +1555,7 @@
     "refreshUsage": "重新整理用量",
     "planUsage": "方案用量",
     "invalid": "已失效",
+    "noData": "無資料",
     "total": "總：",
     "used": "已使用：",
     "remaining": "剩餘：",
@@ -1682,6 +1685,7 @@
     "templateTokenPlan": "Token Plan",
     "templateBalance": "官方",
     "templateOfficialSubscription": "官方訂閱",
+    "templateLocalTokens": "本地 Token 用量",
     "copilotAutoAuth": "自動使用 OAuth 驗證，無需手動設定憑證",
     "tokenPlanHint": "自動使用供應商的 API Key 和 Base URL 查詢 Token Plan 額度",
     "balanceHint": "自動使用供應商的 API Key 查詢帳號餘額",

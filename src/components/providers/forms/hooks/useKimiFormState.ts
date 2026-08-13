@@ -32,7 +32,7 @@ export const KIMI_DEFAULT_CONFIG = JSON.stringify(
  * - kimi: Kimi 专属协议（官方 agent-gw.kimi.com，chat/completions 变体）
  * - anthropic: Anthropic Messages 协议（/v1/messages）
  * - openai: OpenAI Chat Completions 协议（第三方 OpenAI 兼容供应商）
- * - responses: OpenAI Responses 协议（Codex 兼容）
+ * - responses: OpenAI Responses 协议（kimi-code 原生）
  */
 export type KimiWireApi =
   | "kimi"
@@ -174,12 +174,13 @@ export function useKimiFormState({
     return advanced;
   });
 
-  const [kimiModelMappings, setKimiModelMappings] =
-    useState<KimiModelMappings>(() => {
+  const [kimiModelMappings, setKimiModelMappings] = useState<KimiModelMappings>(
+    () => {
       if (!isKimi) return {};
       const mm = initialData?.settingsConfig?.model_mappings;
       return mm && typeof mm === "object" ? (mm as KimiModelMappings) : {};
-    });
+    },
+  );
 
   const updateKimiConfig = useCallback(
     (updater: (config: Record<string, unknown>) => void) => {

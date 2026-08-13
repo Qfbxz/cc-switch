@@ -1172,4 +1172,18 @@ export const claudeDesktopProviderPresets: ClaudeDesktopProviderPreset[] = [
     icon: "xiaomimimo",
     iconColor: "#000000",
   },
+  {
+    name: "LM Studio",
+    websiteUrl: "https://lmstudio.ai",
+    category: "third_party",
+    baseUrl: "http://localhost:1234/v1",
+    mode: "proxy",
+    apiFormat: "openai_chat",
+    modelRoutes: brandedRoutes(
+      "lm-studio-default",
+      "lm-studio-default",
+      "lm-studio-default",
+    ),
+    endpointCandidates: ["http://localhost:1234/v1"],
+  },
 ];

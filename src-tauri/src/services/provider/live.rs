@@ -1561,7 +1561,11 @@ pub fn import_default_config(state: &AppState, app_type: AppType) -> Result<bool
             })
         }
         // OpenCode, OpenClaw and Hermes use additive mode and are handled by early return above
-        AppType::OpenCode | AppType::OpenClaw | AppType::Hermes | AppType::KimiDesktop | AppType::KimiCli => {
+        AppType::OpenCode
+        | AppType::OpenClaw
+        | AppType::Hermes
+        | AppType::KimiDesktop
+        | AppType::KimiCli => {
             unreachable!("additive mode apps are handled by early return")
         }
     };

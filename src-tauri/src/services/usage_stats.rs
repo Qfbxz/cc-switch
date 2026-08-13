@@ -75,6 +75,16 @@ pub struct DailyStats {
     pub total_cache_read_tokens: u64,
 }
 
+/// 单个 provider 的 token 用量合计（本地模型用量查询用；不查上游 API，只读代理自身记录）。
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderTokenUsage {
+    pub input_tokens: i64,
+    pub output_tokens: i64,
+    pub cache_read_tokens: i64,
+    pub request_count: i64,
+}
+
 /// Provider 统计
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -1684,7 +1694,58 @@ impl Database {
         }
     }
 
-    /// 检查 Provider 使用限额
+    /// 本地模型（LM-Studio / Ollama / 本地 vLLM 等）**今日** token 用量：按
+    /// `provider_id` + `app_type` 合计今天（本地日期）的 input/output/cache tokens
+    /// 和请求数。
+    ///
+    /// 与 `get_usage_summary` 不同，这里**只看代理自身记录**，不查上游 API——本地
+    /// 模型没有计费端点，"用量"的真正含义是"今天通过这个 provider 消耗了多少 token"。
+    /// 今天的请求一定还在明细表（归档只搬 >30 天的数据），rollup 侧仍按 date 过滤
+    /// 以保证语义自洽、两表不重复计数。
+    pub fn get_provider_token_usage_today(
+        &self,
+        provider_id: &str,
+        app_type: &str,
+    ) -> Result<ProviderTokenUsage, AppError> {
+        let conn = lock_conn!(self.conn);
+        let folded = folded_app_type_sql("app_type");
+        // 明细 + 归档 UNION ALL，两侧都限定今天（本地日期）。
+        let sql = format!(
+            "SELECT \
+                COALESCE(SUM(input_tokens), 0), \
+                COALESCE(SUM(output_tokens), 0), \
+                COALESCE(SUM(cache_read_tokens), 0), \
+                COALESCE(SUM(request_count), 0) \
+             FROM ( \
+                SELECT input_tokens, output_tokens, cache_read_tokens, 1 AS request_count, provider_id, app_type \
+                FROM proxy_request_logs \
+                WHERE status_code >= 200 AND status_code < 300 \
+                  AND date(datetime(created_at, 'unixepoch', 'localtime')) = date('now', 'localtime') \
+                UNION ALL \
+                SELECT input_tokens, output_tokens, cache_read_tokens, request_count, provider_id, app_type \
+                FROM usage_daily_rollups \
+                WHERE date = date('now', 'localtime') \
+             ) \
+             WHERE provider_id = ? AND {folded} = ?"
+        );
+        let (input_tokens, output_tokens, cache_read_tokens, request_count) = conn
+            .query_row(&sql, params![provider_id, app_type], |row| {
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    row.get::<_, i64>(1)?,
+                    row.get::<_, i64>(2)?,
+                    row.get::<_, i64>(3)?,
+                ))
+            })
+            .unwrap_or((0, 0, 0, 0));
+        Ok(ProviderTokenUsage {
+            input_tokens,
+            output_tokens,
+            cache_read_tokens,
+            request_count,
+        })
+    }
+
     pub fn check_provider_limits(
         &self,
         provider_id: &str,
@@ -3809,6 +3870,66 @@ mod tests {
         assert_eq!(stats.len(), 1);
         assert_eq!(stats[0].model, "claude-3-sonnet");
         assert_eq!(stats[0].request_count, 1);
+
+        Ok(())
+    }
+
+    #[test]
+    fn test_get_provider_token_usage_today_filters_by_local_day() -> Result<(), AppError> {
+        // 本地模型用量查询：只统计今天（本地日期）的 2xx 请求 token，历史累计不计入。
+        let db = Database::memory()?;
+        let now = Local::now().timestamp();
+        {
+            let conn = lock_conn!(db.conn);
+            // 两条今天的成功请求（lmstudio）
+            for (rid, inp, out) in [("r1", 200i64, 30i64), ("r2", 100, 50)] {
+                conn.execute(
+                    "INSERT INTO proxy_request_logs (
+                        request_id, provider_id, app_type, model,
+                        input_tokens, output_tokens, cache_read_tokens,
+                        total_cost_usd, latency_ms, status_code, created_at
+                    ) VALUES (?, 'lmstudio', 'claude', 'qwen2.5', ?, ?, 0, '0', 100, 200, ?)",
+                    params![rid, inp, out, now],
+                )?;
+            }
+            // 一条失败请求（500）——不应计入 token 合计
+            conn.execute(
+                "INSERT INTO proxy_request_logs (
+                    request_id, provider_id, app_type, model,
+                    input_tokens, output_tokens, cache_read_tokens,
+                    total_cost_usd, latency_ms, status_code, created_at
+                ) VALUES ('r3', 'lmstudio', 'claude', 'qwen2.5', 999, 999, 0, '0', 100, 500, ?)",
+                params![now],
+            )?;
+            // 40 天前的成功请求——不在"今天"窗口内，不应计入
+            conn.execute(
+                "INSERT INTO proxy_request_logs (
+                    request_id, provider_id, app_type, model,
+                    input_tokens, output_tokens, cache_read_tokens,
+                    total_cost_usd, latency_ms, status_code, created_at
+                ) VALUES ('r4', 'lmstudio', 'claude', 'qwen2.5', 777, 777, 0, '0', 100, 200, ?)",
+                params![now - 40 * 86400],
+            )?;
+            // 另一个 provider 的请求——不应计入
+            conn.execute(
+                "INSERT INTO proxy_request_logs (
+                    request_id, provider_id, app_type, model,
+                    input_tokens, output_tokens, cache_read_tokens,
+                    total_cost_usd, latency_ms, status_code, created_at
+                ) VALUES ('r5', 'other', 'claude', 'gpt', 500, 500, 0, '0', 100, 200, ?)",
+                params![now],
+            )?;
+        }
+
+        let usage = db.get_provider_token_usage_today("lmstudio", "claude")?;
+        assert_eq!(usage.input_tokens, 300, "200 + 100 from two today successes");
+        assert_eq!(usage.output_tokens, 80, "30 + 50 from two today successes");
+        assert_eq!(usage.request_count, 2, "only 2xx today requests");
+
+        // 未记录任何用量的 provider → 全 0，不报错
+        let empty = db.get_provider_token_usage_today("nobody", "claude")?;
+        assert_eq!(empty.input_tokens, 0);
+        assert_eq!(empty.request_count, 0);
 
         Ok(())
     }

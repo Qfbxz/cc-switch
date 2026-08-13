@@ -52,7 +52,6 @@ pub fn get_kimi_desktop_config_path() -> PathBuf {
     get_kimi_desktop_dir().join("config.toml")
 }
 
-
 /// 读取 Kimi CLI 配置文件文本(TOML)。文件不存在时返回空串。
 pub fn read_kimi_cli_config_text() -> Result<String, AppError> {
     let path = get_kimi_cli_config_path();
@@ -273,8 +272,7 @@ pub fn write_provider_to_config(
 
     // 确保目录存在
     if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)
-            .map_err(|e| AppError::io(parent, e))?;
+        std::fs::create_dir_all(parent).map_err(|e| AppError::io(parent, e))?;
     }
 
     // 读取现有配置（不存在则空）
@@ -315,10 +313,7 @@ fn remove_provider_sections(text: &str, provider_key: &str) -> String {
         let mut keys = Vec::new();
         if let Some(models) = doc.get("models").and_then(|m| m.as_table()) {
             for (model_key, model_val) in models.iter() {
-                if let Some(provider) = model_val
-                    .get("provider")
-                    .and_then(|p| p.as_str())
-                {
+                if let Some(provider) = model_val.get("provider").and_then(|p| p.as_str()) {
                     if provider == provider_key {
                         keys.push(model_key.to_string());
                     }
@@ -352,11 +347,10 @@ fn remove_provider_sections_fallback(text: &str, provider_key: &str) -> String {
         let trimmed = line.trim();
         if trimmed.starts_with('[') && trimmed.ends_with(']') {
             // 检测是否是目标 provider 的段
-            let is_target =
-                trimmed == &format!("[providers.{}]", provider_key)
-                    || trimmed.starts_with(&format!("[providers.{}.", provider_key))
-                    || trimmed == &format!("[providers.\"{}\"]", provider_key)
-                    || trimmed.starts_with(&format!("[providers.\"{}\".", provider_key));
+            let is_target = trimmed == &format!("[providers.{}]", provider_key)
+                || trimmed.starts_with(&format!("[providers.{}.", provider_key))
+                || trimmed == &format!("[providers.\"{}\"]", provider_key)
+                || trimmed.starts_with(&format!("[providers.\"{}\".", provider_key));
             skip = is_target;
         }
         if skip {
@@ -439,7 +433,11 @@ pub fn update_cc_switch_type(
     };
     // anthropic 不加 /v1（SDK 自己补），其他都加 /v1
     let new_base_url = if with_v1 {
-        format!("{}/{}/v1", proxy_base_origin.trim_end_matches('/'), app_prefix)
+        format!(
+            "{}/{}/v1",
+            proxy_base_origin.trim_end_matches('/'),
+            app_prefix
+        )
     } else {
         format!("{}/{}", proxy_base_origin.trim_end_matches('/'), app_prefix)
     };
@@ -507,7 +505,11 @@ pub fn fetch_provider_models_with_auth(
         .map_err(|e| AppError::Config(format!("解析响应失败: {e}")))?;
 
     // 错误响应（如 401/403）通常返回 {error: {...}}
-    if let Some(err_msg) = body.get("error").and_then(|e| e.get("message")).and_then(|m| m.as_str()) {
+    if let Some(err_msg) = body
+        .get("error")
+        .and_then(|e| e.get("message"))
+        .and_then(|m| m.as_str())
+    {
         return Err(AppError::Config(format!("端点返回错误: {err_msg}")));
     }
 
@@ -536,6 +538,88 @@ pub fn fetch_provider_models_with_auth(
 pub struct LmStudioModel {
     pub id: String,
     pub owned_by: String,
+}
+
+/// http://localhost:1234/v1 → http://localhost:1234（/api/v0 挂在 origin 下，不在 /v1 下）
+fn lmstudio_origin(base_url: &str) -> &str {
+    let trimmed = base_url.trim_end_matches('/');
+    trimmed.strip_suffix("/v1").unwrap_or(trimmed)
+}
+
+/// 解析 LM Studio /api/v0/models 响应体，过滤 embeddings 类模型。
+/// 错误响应 / 缺 data 数组返回 None，由调用方回退到 /v1/models。
+fn parse_lmstudio_models_json(body: &str) -> Option<Vec<LmStudioModel>> {
+    let value: serde_json::Value = serde_json::from_str(body).ok()?;
+    if value.get("error").is_some() {
+        return None;
+    }
+    let models = value.get("data")?.as_array()?;
+    Some(
+        models
+            .iter()
+            .filter_map(|m| {
+                let id = m.get("id")?.as_str()?;
+                let model_type = m.get("type").and_then(|v| v.as_str()).unwrap_or("llm");
+                if model_type == "embeddings" {
+                    return None;
+                }
+                Some(LmStudioModel {
+                    id: id.to_string(),
+                    owned_by: m
+                        .get("owned_by")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("lmstudio")
+                        .to_string(),
+                })
+            })
+            .collect(),
+    )
+}
+
+/// 从 LM Studio /api/v0/models 拉取全部已下载模型（含 type 元数据），
+/// 排除 embeddings 类模型：Kimi 是对话客户端，embedding 模型只走 /v1/embeddings，
+/// 同步进 config.toml 也无法对话（如 text-embedding-nomic-embed-text-v1.5）。
+///
+/// 旧版 LM Studio 没有 /api/v0/models 端点时回退到 /v1/models，
+/// 并额外按 id 过滤名字里带 "embed" 的模型（尽力而为）。
+pub fn fetch_lmstudio_models(
+    base_url: &str,
+    api_key: Option<&str>,
+) -> Result<Vec<LmStudioModel>, AppError> {
+    let url = format!("{}/api/v0/models", lmstudio_origin(base_url));
+    let mut curl = std::process::Command::new("curl");
+    curl.args(["-s", "--max-time", "8", &url]);
+    if let Some(key) = api_key {
+        if !key.is_empty() {
+            curl.args(["-H", &format!("Authorization: Bearer {key}")]);
+        }
+    }
+
+    let fallback = |reason: &str| {
+        log::info!("LM Studio /api/v0/models 不可用（{reason}），回退 /v1/models");
+        fetch_provider_models_with_auth(base_url, api_key).map(|models| {
+            models
+                .into_iter()
+                .filter(|m| !m.id.to_lowercase().contains("embed"))
+                .collect()
+        })
+    };
+
+    let response = match curl.output() {
+        Ok(r) if r.status.success() => r,
+        Ok(r) => {
+            return fallback(&format!(
+                "curl 退出码 {}",
+                r.status.code().unwrap_or(-1)
+            ))
+        }
+        Err(e) => return fallback(&format!("curl 调用失败: {e}")),
+    };
+
+    match parse_lmstudio_models_json(&String::from_utf8_lossy(&response.stdout)) {
+        Some(models) => Ok(models),
+        None => fallback("响应格式不符"),
+    }
 }
 
 /// 把 LM Studio 模型列表同步到 Kimi config.toml。
@@ -584,8 +668,13 @@ pub fn sync_provider_models_to_kimi(
         .and_then(|k| k.as_str())
         .map(|s| s.to_string());
 
-    // 1. 从 provider 拉模型（带 api_key 认证）
-    let all_models = fetch_provider_models_with_auth(base_url, stored_api_key.as_deref())?;
+    // 1. 从 provider 拉模型（带 api_key 认证）。LM Studio 走 /api/v0/models
+    //    以排除 embeddings 类模型（Kimi 对话用不了）。
+    let all_models = if provider_key == "lmstudio" {
+        fetch_lmstudio_models(base_url, stored_api_key.as_deref())?
+    } else {
+        fetch_provider_models_with_auth(base_url, stored_api_key.as_deref())?
+    };
     let models: Vec<LmStudioModel> = if let Some(f) = filter {
         all_models
             .into_iter()
@@ -703,6 +792,43 @@ mod tests {
     use crate::app_config::AppType;
     use std::env;
 
+    /// 多个测试读写共享进程环境变量 KIMI_CODE_HOME，并行执行会互相干扰（
+    /// respects_env_override 设值期间 defaults_to_home 会误读到它），串行化。
+    static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    fn lock_env() -> std::sync::MutexGuard<'static, ()> {
+        ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    #[test]
+    fn parse_lmstudio_models_json_filters_embeddings() {
+        let body = r#"{"data":[
+            {"id":"qwen3-coder-next","type":"llm"},
+            {"id":"ornith-1.0-35b-mlx","type":"vlm"},
+            {"id":"text-embedding-nomic-embed-text-v1.5","type":"embeddings"},
+            {"id":"no-type-model"}
+        ]}"#;
+        let models = parse_lmstudio_models_json(body).unwrap();
+        let ids: Vec<&str> = models.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(
+            ids,
+            vec!["qwen3-coder-next", "ornith-1.0-35b-mlx", "no-type-model"],
+            "embeddings 模型应被排除，无 type 字段的默认保留"
+        );
+
+        // 错误响应 / 缺 data 数组 → None（调用方回退 /v1/models）
+        assert!(parse_lmstudio_models_json(r#"{"error":{"message":"nope"}}"#).is_none());
+        assert!(parse_lmstudio_models_json(r#"{"object":"list"}"#).is_none());
+        assert!(parse_lmstudio_models_json("not json").is_none());
+    }
+
+    #[test]
+    fn lmstudio_origin_strips_v1_suffix() {
+        assert_eq!(lmstudio_origin("http://localhost:1234/v1"), "http://localhost:1234");
+        assert_eq!(lmstudio_origin("http://localhost:1234/v1/"), "http://localhost:1234");
+        assert_eq!(lmstudio_origin("http://localhost:1234"), "http://localhost:1234");
+    }
+
     #[test]
     fn remove_provider_sections_removes_provider_and_models_without_duplicates() {
         let input = r#"default_model = "glm/5.2"
@@ -767,6 +893,7 @@ model = "deepseek-v4-flash"
 
     #[test]
     fn kimi_cli_dir_defaults_to_home() {
+        let _guard = lock_env();
         // 不依赖 KIMI_CODE_HOME 时, 默认 ~/.kimi-code
         env::remove_var("KIMI_CODE_HOME");
         let dir = get_kimi_cli_dir();
@@ -775,6 +902,7 @@ model = "deepseek-v4-flash"
 
     #[test]
     fn kimi_cli_dir_respects_env_override() {
+        let _guard = lock_env();
         env::set_var("KIMI_CODE_HOME", "/tmp/custom-kimi-home");
         let dir = get_kimi_cli_dir();
         assert_eq!(dir, PathBuf::from("/tmp/custom-kimi-home"));
@@ -783,6 +911,7 @@ model = "deepseek-v4-flash"
 
     #[test]
     fn kimi_cli_config_path_appends_config_toml() {
+        let _guard = lock_env();
         env::remove_var("KIMI_CODE_HOME");
         let path = get_kimi_cli_config_path();
         assert!(path.ends_with("config.toml"));
@@ -796,6 +925,7 @@ model = "deepseek-v4-flash"
 
     #[test]
     fn get_kimi_dir_dispatches_by_app_type() {
+        let _guard = lock_env();
         env::remove_var("KIMI_CODE_HOME");
         let cli_dir = get_kimi_dir(&AppType::KimiCli);
         assert!(cli_dir.ends_with(".kimi-code"));

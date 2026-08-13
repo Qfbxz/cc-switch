@@ -17,6 +17,8 @@ const TEMPLATE_TYPE_GITHUB_COPILOT: &str = "github_copilot";
 const TEMPLATE_TYPE_TOKEN_PLAN: &str = "token_plan";
 const TEMPLATE_TYPE_BALANCE: &str = "balance";
 const TEMPLATE_TYPE_OFFICIAL_SUBSCRIPTION: &str = "official_subscription";
+/// 本地模型 token 用量：不查上游 API，读代理自身记录的 token 消耗（LM-Studio/Ollama 等）。
+const TEMPLATE_TYPE_LOCAL_TOKENS: &str = "local_tokens";
 const COPILOT_UNIT_PREMIUM: &str = "requests";
 
 /// 获取所有供应商
@@ -686,6 +688,38 @@ async fn query_provider_usage_inner(
         return crate::services::balance::get_balance(&base_url, &api_key)
             .await
             .map_err(|e| format!("Failed to query balance: {e}"));
+    }
+
+    // ── 本地模型 token 用量路径（LM-Studio / Ollama / 本地 vLLM 等）──
+    // 不查上游 API：本地模型没有计费端点。读代理自身记录的今日 token 消耗，
+    // 显示成 "已用 X tokens"，不带金额。
+    if template_type == TEMPLATE_TYPE_LOCAL_TOKENS {
+        let usage = state
+            .db
+            .get_provider_token_usage_today(provider_id, app_type.as_str())
+            .map_err(|e| format!("Failed to query local token usage: {e}"))?;
+        let total = usage.input_tokens + usage.output_tokens;
+        // total 用请求做分母没有意义（本地模型无额度上限），只展示今日 token + 请求数。
+        return Ok(crate::provider::UsageResult {
+            success: true,
+            data: Some(vec![crate::provider::UsageData {
+                plan_name: None,
+                remaining: None,
+                total: None,
+                used: Some(total as f64),
+                unit: Some("tokens".to_string()),
+                is_valid: Some(true),
+                invalid_message: None,
+                extra: Some(format!(
+                    "{{\"requests\":{},\"input\":{},\"output\":{},\"cacheRead\":{}}}",
+                    usage.request_count,
+                    usage.input_tokens,
+                    usage.output_tokens,
+                    usage.cache_read_tokens
+                )),
+            }]),
+            error: None,
+        });
     }
 
     // ── 官方订阅额度查询路径 ──

@@ -1563,4 +1563,25 @@ export const hermesProviderPresets: HermesProviderPreset[] = [
     },
     category: "third_party",
   },
+  {
+    name: "OpenCode Go",
+    websiteUrl: "https://opencode.ai/go",
+    apiKeyUrl: "https://opencode.ai/go?ref=2YTRG2NGTX",
+    partnerPromotionKey: "opencode_go",
+    settingsConfig: {
+      name: "opencode_go",
+      base_url: "https://opencode.ai/zen/go/v1",
+      api_key: "",
+      api_mode: "chat_completions",
+      models: [
+        { id: "deepseek-v4-flash", name: "DeepSeek V4 Flash" },
+        { id: "deepseek-v4-pro", name: "DeepSeek V4 Pro" },
+        { id: "glm-5.2", name: "GLM 5.2" },
+        { id: "kimi-k2.7-code", name: "Kimi K2.7 Code" },
+      ],
+    },
+    category: "third_party",
+    icon: "opencode",
+    iconColor: "#211E1E",
+  },
 ];

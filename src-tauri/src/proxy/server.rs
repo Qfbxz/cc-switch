@@ -389,19 +389,13 @@ impl ProxyServer {
                 "/kimi-desktop/v1/fetch",
                 post(handlers::handle_kimi_desktop_fetch),
             )
-            .route(
-                "/kimi-cli/v1/fetch",
-                post(handlers::handle_kimi_cli_fetch),
-            )
+            .route("/kimi-cli/v1/fetch", post(handlers::handle_kimi_cli_fetch))
             // 兼容旧 /kimi 前缀
             .route(
                 "/kimi/v1/search",
                 post(handlers::handle_kimi_desktop_search),
             )
-            .route(
-                "/kimi/v1/fetch",
-                post(handlers::handle_kimi_desktop_fetch),
-            )
+            .route("/kimi/v1/fetch", post(handlers::handle_kimi_desktop_fetch))
             // Kimi messages（cc-switch type=anthropic 时走此路由）
             .route(
                 "/kimi-cli/v1/messages",

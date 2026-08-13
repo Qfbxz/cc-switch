@@ -452,7 +452,11 @@ impl AppType {
     pub fn is_additive_mode(&self) -> bool {
         matches!(
             self,
-            AppType::OpenCode | AppType::OpenClaw | AppType::Hermes
+            AppType::OpenCode
+                | AppType::OpenClaw
+                | AppType::Hermes
+                | AppType::KimiCli
+                | AppType::KimiDesktop
         )
     }
 
@@ -955,7 +959,7 @@ impl MultiAppConfig {
                 AppType::OpenCode => &self.mcp.opencode.servers,
                 AppType::OpenClaw => continue, // OpenClaw MCP is still in development, skip
                 AppType::Hermes => continue,
-            AppType::KimiDesktop | AppType::KimiCli => continue,
+                AppType::KimiDesktop | AppType::KimiCli => continue,
             };
 
             for (id, entry) in old_servers {

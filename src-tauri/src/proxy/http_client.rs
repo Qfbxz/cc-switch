@@ -196,6 +196,25 @@ pub fn get() -> Client {
         })
 }
 
+/// 直连 HTTP 客户端（忽略 CC Switch 全局出站代理）。
+///
+/// 用于查询国产官方端点（DeepSeek / MiniMax / Zhipu / Kimi 等）：用户配置全局
+/// 代理通常是为了访问境外 API（Claude/OpenAI），不应波及国内端点。此客户端
+/// 仍跟随系统代理环境变量（除非指向 CC Switch 自身端口），所以境外用户若在系统
+/// 层配了到国内端点的代理依然生效。
+fn global_direct_client() -> &'static Client {
+    static DIRECT: OnceCell<Client> = OnceCell::new();
+    DIRECT.get_or_init(|| build_client(None).unwrap_or_default())
+}
+
+/// 获取直连客户端（绕过 CC Switch 全局出站代理）。
+///
+/// 语义与 `get()` 一致（连接池复用），但绝不走 `GLOBAL_CLIENT` 里配置的代理。
+/// 供国产官方端点的用量/余额查询使用。
+pub fn get_direct() -> Client {
+    global_direct_client().clone()
+}
+
 /// 获取当前代理 URL
 ///
 /// 返回当前配置的代理 URL，None 表示直连。

@@ -72,7 +72,9 @@ fn make_auth_error(status: reqwest::StatusCode) -> UsageResult {
 // Response: { balance_infos: [{ currency, total_balance, granted_balance, topped_up_balance }], is_available }
 
 async fn query_deepseek(api_key: &str) -> Result<UsageResult, String> {
-    let client = crate::proxy::http_client::get();
+    // 国产官方端点：绕过全局出站代理直连，避免代理把国内流量绕到境外出口导致
+    // 超时/连接失败。
+    let client = crate::proxy::http_client::get_direct();
 
     let resp = client
         .get("https://api.deepseek.com/user/balance")
@@ -150,7 +152,8 @@ async fn query_deepseek(api_key: &str) -> Result<UsageResult, String> {
 // Response: { object, type, balance, total_cash_balance, total_voucher_balance }
 
 async fn query_stepfun(api_key: &str) -> Result<UsageResult, String> {
-    let client = crate::proxy::http_client::get();
+    // 国产官方端点：绕过全局出站代理直连。
+    let client = crate::proxy::http_client::get_direct();
 
     let resp = client
         .get("https://api.stepfun.com/v1/accounts")
@@ -208,7 +211,12 @@ async fn query_stepfun(api_key: &str) -> Result<UsageResult, String> {
 // Response: { code, data: { balance, chargeBalance, totalBalance, status } }
 
 async fn query_siliconflow(api_key: &str, is_cn: bool) -> Result<UsageResult, String> {
-    let client = crate::proxy::http_client::get();
+    // 国内站绕过全局代理直连；国际站（.com）走全局客户端（可能需要代理）。
+    let client = if is_cn {
+        crate::proxy::http_client::get_direct()
+    } else {
+        crate::proxy::http_client::get()
+    };
 
     let domain = if is_cn {
         "api.siliconflow.cn"

@@ -57,7 +57,11 @@ impl ModelMapping {
                 .map(String::from),
             custom_mappings: {
                 let mut m = std::collections::BTreeMap::new();
-                if let Some(mm) = provider.settings_config.get("model_mappings").and_then(|v| v.as_object()) {
+                if let Some(mm) = provider
+                    .settings_config
+                    .get("model_mappings")
+                    .and_then(|v| v.as_object())
+                {
                     for (k, v) in mm {
                         if let Some(target) = v.as_str().filter(|s| !s.is_empty()) {
                             m.insert(k.clone(), target.to_string());
@@ -154,7 +158,11 @@ pub fn apply_model_mapping(
         {
             log::debug!("[ModelMapper] auto → {default_model}（供应商默认模型）");
             body["model"] = serde_json::json!(default_model);
-            return (body, Some("auto".to_string()), Some(default_model.to_string()));
+            return (
+                body,
+                Some("auto".to_string()),
+                Some(default_model.to_string()),
+            );
         }
     }
 

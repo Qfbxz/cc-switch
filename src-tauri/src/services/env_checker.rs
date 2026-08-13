@@ -50,6 +50,13 @@ fn get_keywords_for_app(app: &str) -> Vec<EnvKeyword> {
             EnvKeyword::Exact("XAI_API_KEY"),
             EnvKeyword::Exact("GROK_DEFAULT_MODEL"),
         ],
+        // Kimi CLI/Desktop 读取 config.toml 里的 api_key，但也会识别环境变量
+        // MOONSHOT_API_KEY / KIMI_API_KEY（与 Moonshot 官方 SDK 一致）。这些变量若
+        // 与 CC Switch 接管冲突，会导致 Kimi 绕过代理直连上游。
+        "kimi-cli" | "kimi-desktop" | "kimi" => vec![
+            EnvKeyword::Exact("MOONSHOT_API_KEY"),
+            EnvKeyword::Exact("KIMI_API_KEY"),
+        ],
         _ => vec![],
     }
 }

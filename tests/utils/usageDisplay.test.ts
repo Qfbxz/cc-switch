@@ -5,6 +5,7 @@ const labels = {
   invalid: "Invalid",
   remaining: "Remaining:",
   used: "Used:",
+  noData: "No data",
 };
 
 describe("formatUsageDataSummary", () => {
@@ -45,5 +46,19 @@ describe("formatUsageDataSummary", () => {
         labels,
       ),
     ).toBe("Unauthorized");
+  });
+
+  it("shows neutral noData when no numeric fields are present (local model / empty response)", () => {
+    // 回归：本地模型（LM-Studio 等）查不到余额时，脚本可能返回 { isValid: true }
+    // 但不带 used/remaining/extra。旧逻辑会误报 "Invalid/已失效"，与"测试成功"矛盾。
+    expect(
+      formatUsageDataSummary(
+        {
+          planName: "LM Studio",
+          unit: "USD",
+        },
+        labels,
+      ),
+    ).toBe("[LM Studio] No data");
   });
 });

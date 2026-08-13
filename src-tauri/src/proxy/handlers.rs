@@ -124,7 +124,15 @@ pub async fn handle_kimi_cli_messages(
     State(state): State<ProxyState>,
     request: axum::extract::Request,
 ) -> Result<axum::response::Response, ProxyError> {
-    handle_messages_for_app(state, request, AppType::KimiCli, "Kimi CLI", "kimi-cli", Some("/kimi-cli")).await
+    handle_messages_for_app(
+        state,
+        request,
+        AppType::KimiCli,
+        "Kimi CLI",
+        "kimi-cli",
+        Some("/kimi-cli"),
+    )
+    .await
 }
 
 /// Kimi Desktop 的 messages 入口
@@ -132,7 +140,15 @@ pub async fn handle_kimi_desktop_messages(
     State(state): State<ProxyState>,
     request: axum::extract::Request,
 ) -> Result<axum::response::Response, ProxyError> {
-    handle_messages_for_app(state, request, AppType::KimiDesktop, "Kimi Desktop", "kimi-desktop", Some("/kimi-desktop")).await
+    handle_messages_for_app(
+        state,
+        request,
+        AppType::KimiDesktop,
+        "Kimi Desktop",
+        "kimi-desktop",
+        Some("/kimi-desktop"),
+    )
+    .await
 }
 
 pub async fn handle_messages(
@@ -734,7 +750,14 @@ pub async fn handle_kimi_desktop_chat_completions(
     State(state): State<ProxyState>,
     request: axum::extract::Request,
 ) -> Result<axum::response::Response, ProxyError> {
-    handle_chat_completions_for_app(State(state), request, AppType::KimiDesktop, "Kimi Desktop", "kimi-desktop").await
+    handle_chat_completions_for_app(
+        State(state),
+        request,
+        AppType::KimiDesktop,
+        "Kimi Desktop",
+        "kimi-desktop",
+    )
+    .await
 }
 
 /// Kimi CLI 的 chat completions 入口。
@@ -742,7 +765,14 @@ pub async fn handle_kimi_cli_chat_completions(
     State(state): State<ProxyState>,
     request: axum::extract::Request,
 ) -> Result<axum::response::Response, ProxyError> {
-    handle_chat_completions_for_app(State(state), request, AppType::KimiCli, "Kimi CLI", "kimi-cli").await
+    handle_chat_completions_for_app(
+        State(state),
+        request,
+        AppType::KimiCli,
+        "Kimi CLI",
+        "kimi-cli",
+    )
+    .await
 }
 
 /// 旧入口（兼容），默认当 desktop。
@@ -812,8 +842,10 @@ async fn handle_chat_completions_for_app(
     let response = result.response;
 
     // Kimi Desktop/CLI + anthropic wire_api：实时把上游 Anthropic SSE 转成 OpenAI Chat SSE。
-    let response = if matches!(ctx.app_type, crate::app_config::AppType::KimiDesktop | crate::app_config::AppType::KimiCli)
-        && super::providers::is_anthropic_wire_api_for_kimi(&ctx.provider)
+    let response = if matches!(
+        ctx.app_type,
+        crate::app_config::AppType::KimiDesktop | crate::app_config::AppType::KimiCli
+    ) && super::providers::is_anthropic_wire_api_for_kimi(&ctx.provider)
     {
         let client_wants_stream = is_stream;
         if client_wants_stream {
@@ -822,7 +854,9 @@ async fn handle_chat_completions_for_app(
             super::hyper_client::ProxyResponse::stream_anthropic_sse_to_openai_chat_sse(
                 response,
                 chrono::Utc::now().timestamp_millis(),
-                ctx.outbound_model.clone().unwrap_or_else(|| ctx.request_model.clone()),
+                ctx.outbound_model
+                    .clone()
+                    .unwrap_or_else(|| ctx.request_model.clone()),
             )
         } else {
             // 非流式模式：缓冲完整响应后转换
@@ -830,15 +864,21 @@ async fn handle_chat_completions_for_app(
                 Ok((status, headers, body)) => {
                     let converted = serde_json::from_slice::<serde_json::Value>(&body)
                         .ok()
-                        .filter(|b| b.get("type").and_then(|v| v.as_str()) == Some("message")
-                            || b.get("content").map(|c| c.is_array()).unwrap_or(false))
+                        .filter(|b| {
+                            b.get("type").and_then(|v| v.as_str()) == Some("message")
+                                || b.get("content").map(|c| c.is_array()).unwrap_or(false)
+                        })
                         .and_then(|anthropic_body| {
-                            super::providers::transform::anthropic_response_to_chat_response(anthropic_body).ok()
+                            super::providers::transform::anthropic_response_to_chat_response(
+                                anthropic_body,
+                            )
+                            .ok()
                         });
                     if let Some(chat_body) = converted {
                         log::info!("[Kimi-Debug] anthropic → OpenAI 转换成功 (stream=false)");
                         super::hyper_client::ProxyResponse::buffered(
-                            status, headers,
+                            status,
+                            headers,
                             serde_json::to_vec(&chat_body).unwrap_or_default().into(),
                         )
                     } else {
@@ -890,7 +930,14 @@ pub async fn handle_kimi_desktop_responses(
     State(state): State<ProxyState>,
     request: axum::extract::Request,
 ) -> Result<axum::response::Response, ProxyError> {
-    handle_responses_for_app(state, request, AppType::KimiDesktop, "Kimi Desktop", "kimi-desktop").await
+    handle_responses_for_app(
+        state,
+        request,
+        AppType::KimiDesktop,
+        "Kimi Desktop",
+        "kimi-desktop",
+    )
+    .await
 }
 
 pub async fn handle_grokbuild_responses(
@@ -1867,9 +1914,15 @@ fn build_codex_proxy_error_response(
 ) -> Result<axum::response::Response, ProxyError> {
     let status = axum::http::StatusCode::from_u16(map_proxy_error_to_status(error))
         .unwrap_or(axum::http::StatusCode::INTERNAL_SERVER_ERROR);
-    let body = codex_proxy_error_json(&ctx.provider.name, &ctx.request_model, endpoint, error);
+    let body = codex_proxy_error_json(
+        ctx.tag,
+        &ctx.provider.name,
+        &ctx.request_model,
+        endpoint,
+        error,
+    );
     let body = serde_json::to_vec(&body).map_err(|e| {
-        log::error!("[Codex] 序列化代理错误体失败: {e}");
+        log::error!("[{}] 序列化代理错误体失败: {e}", ctx.tag);
         ProxyError::Internal(format!("Failed to serialize proxy error: {e}"))
     })?;
 
@@ -1881,12 +1934,13 @@ fn build_codex_proxy_error_response(
         )
         .body(axum::body::Body::from(body))
         .map_err(|e| {
-            log::error!("[Codex] 构建代理错误响应失败: {e}");
+            log::error!("[{}] 构建代理错误响应失败: {e}", ctx.tag);
             ProxyError::Internal(format!("Failed to build proxy error response: {e}"))
         })
 }
 
 fn codex_proxy_error_json(
+    app_tag: &str,
     provider_name: &str,
     request_model: &str,
     endpoint: &str,
@@ -1952,7 +2006,7 @@ fn codex_proxy_error_json(
             .map(|status| format!("; upstream_status: HTTP {status}"))
             .unwrap_or_default();
         format!(
-            "CC Switch local proxy failed while handling Codex endpoint {endpoint}. Provider: {provider_name}; model: {request_model}{status_fragment}; cause: {cause}"
+            "CC Switch local proxy failed while handling {app_tag} endpoint {endpoint}. Provider: {provider_name}; model: {request_model}{status_fragment}; cause: {cause}"
         )
     };
 
@@ -2852,9 +2906,12 @@ async fn handle_kimi_search(
         .map_err(|e| ProxyError::Internal(format!("解析搜索请求体失败: {e}")))?;
 
     if req.query.trim().is_empty() {
-        return Ok(bocha_json_response(400, &serde_json::json!({
-            "error": "missing query"
-        })));
+        return Ok(bocha_json_response(
+            400,
+            &serde_json::json!({
+                "error": "missing query"
+            }),
+        ));
     }
 
     let count = req.count.unwrap_or(5).clamp(1, 10);
@@ -2893,7 +2950,11 @@ async fn handle_kimi_search(
         .map_err(|e| ProxyError::Internal(format!("读取 Bocha 响应失败: {e}")))?;
 
     if !status.is_success() {
-        log::warn!("[Kimi-Search] Bocha ← {} body={}", status, &resp_text[..resp_text.len().min(300)]);
+        log::warn!(
+            "[Kimi-Search] Bocha ← {} body={}",
+            status,
+            &resp_text[..resp_text.len().min(300)]
+        );
         return Ok(bocha_json_response(
             status.as_u16(),
             &serde_json::json!({ "error": { "message": format!("Bocha {}: {}", status.as_u16(), resp_text) } }),
@@ -2904,14 +2965,18 @@ async fn handle_kimi_search(
     let moonshot_resp = bocha_to_moonshot_search(&resp_text, &req.query);
     log::info!(
         "[Kimi-Search] Bocha ← 200, 返回 {} 条结果",
-        moonshot_resp["results"].as_array().map(|a| a.len()).unwrap_or(0)
+        moonshot_resp["results"]
+            .as_array()
+            .map(|a| a.len())
+            .unwrap_or(0)
     );
     Ok(bocha_json_response(200, &moonshot_resp))
 }
 
 /// Bocha 搜索响应 → Moonshot search 响应格式。
 fn bocha_to_moonshot_search(bocha_text: &str, query: &str) -> serde_json::Value {
-    let bocha: serde_json::Value = serde_json::from_str(bocha_text).unwrap_or(serde_json::json!({}));
+    let bocha: serde_json::Value =
+        serde_json::from_str(bocha_text).unwrap_or(serde_json::json!({}));
     let web_pages = bocha
         .get("data")
         .and_then(|d| d.get("webPages"))
@@ -2977,7 +3042,10 @@ async fn handle_kimi_fetch(
         .unwrap_or("");
 
     if target_url.is_empty() {
-        return Ok(bocha_json_response(400, &serde_json::json!({ "error": "missing url" })));
+        return Ok(bocha_json_response(
+            400,
+            &serde_json::json!({ "error": "missing url" }),
+        ));
     }
 
     log::info!("[Kimi-Fetch] url={:?} → Bocha reader", target_url);
@@ -3003,7 +3071,11 @@ async fn handle_kimi_fetch(
         .await
         .map_err(|e| ProxyError::Internal(format!("读取 Bocha reader 响应失败: {e}")))?;
     if !status.is_success() {
-        log::warn!("[Kimi-Fetch] Bocha ← {} body={}", status, &resp_text[..resp_text.len().min(300)]);
+        log::warn!(
+            "[Kimi-Fetch] Bocha ← {} body={}",
+            status,
+            &resp_text[..resp_text.len().min(300)]
+        );
         return Ok(bocha_json_response(
             status.as_u16(),
             &serde_json::json!({ "error": { "message": format!("Bocha reader {}: {}", status.as_u16(), resp_text) } }),
@@ -3017,7 +3089,8 @@ async fn handle_kimi_fetch(
 
 /// Bocha reader 响应 → Moonshot fetch 响应格式。
 fn bocha_to_moonshot_fetch(bocha_text: &str, url: &str) -> serde_json::Value {
-    let bocha: serde_json::Value = serde_json::from_str(bocha_text).unwrap_or(serde_json::json!({}));
+    let bocha: serde_json::Value =
+        serde_json::from_str(bocha_text).unwrap_or(serde_json::json!({}));
     let data = bocha.get("data").unwrap_or(&bocha);
     let content = data
         .get("content")
@@ -3035,7 +3108,8 @@ fn bocha_to_moonshot_fetch(bocha_text: &str, url: &str) -> serde_json::Value {
 
 /// 构造 JSON 响应。
 fn bocha_json_response(status: u16, body: &serde_json::Value) -> axum::response::Response {
-    let status = http::StatusCode::from_u16(status).unwrap_or(http::StatusCode::INTERNAL_SERVER_ERROR);
+    let status =
+        http::StatusCode::from_u16(status).unwrap_or(http::StatusCode::INTERNAL_SERVER_ERROR);
     axum::response::Response::builder()
         .status(status)
         .header("Content-Type", "application/json; charset=utf-8")
@@ -3673,10 +3747,12 @@ data: {\"type\":\"response.output_item.done\",\"item\":{\"type\":\"message\"}}\n
     #[test]
     fn codex_proxy_forward_error_includes_context_and_cause() {
         let error = ProxyError::ForwardFailed("连接失败: dns lookup failed".to_string());
-        let body = codex_proxy_error_json("DeepSeek", "deepseek-chat", "/responses", &error);
+        let body =
+            codex_proxy_error_json("Codex", "DeepSeek", "deepseek-chat", "/responses", &error);
 
         let message = body["error"]["message"].as_str().unwrap();
         assert!(message.contains("CC Switch local proxy failed"));
+        assert!(message.contains("Codex endpoint"));
         assert!(message.contains("DeepSeek"));
         assert!(message.contains("deepseek-chat"));
         assert!(message.contains("/responses"));
@@ -3684,6 +3760,22 @@ data: {\"type\":\"response.output_item.done\",\"item\":{\"type\":\"message\"}}\n
         assert_eq!(body["error"]["code"], "cc_switch_forward_failed");
         assert_eq!(body["error"]["provider"], "DeepSeek");
         assert_eq!(body["error"]["model"], "deepseek-chat");
+    }
+
+    #[test]
+    fn kimi_proxy_error_uses_kimi_tag_not_codex() {
+        // Kimi Desktop/CLI 出错时，错误文案必须说 Kimi，不能泄露 Codex 字样。
+        let error = ProxyError::ForwardFailed("连接失败: tls handshake".to_string());
+        let body = codex_proxy_error_json(
+            "Kimi Desktop",
+            "DeepSeek",
+            "deepseek-v4-pro",
+            "/chat/completions",
+            &error,
+        );
+        let message = body["error"]["message"].as_str().unwrap();
+        assert!(message.contains("Kimi Desktop endpoint"));
+        assert!(!message.contains("Codex endpoint"));
     }
 
     #[test]
@@ -3695,7 +3787,7 @@ data: {\"type\":\"response.output_item.done\",\"item\":{\"type\":\"message\"}}\n
                     .to_string(),
             ),
         };
-        let body = codex_proxy_error_json("MiniMax", "abab6.5s", "/responses", &error);
+        let body = codex_proxy_error_json("Codex", "MiniMax", "abab6.5s", "/responses", &error);
 
         let message = body["error"]["message"].as_str().unwrap();
         assert!(message.contains("upstream_status: HTTP 502"));
@@ -3717,7 +3809,7 @@ data: {\"type\":\"response.output_item.done\",\"item\":{\"type\":\"message\"}}\n
                     .to_string(),
             ),
         };
-        let body = codex_proxy_error_json("HCAI", "gpt-5.5", "/responses", &error);
+        let body = codex_proxy_error_json("Codex", "HCAI", "gpt-5.5", "/responses", &error);
 
         let message = body["error"]["message"].as_str().unwrap();
         // 不再误导成「本地代理失败」

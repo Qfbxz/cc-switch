@@ -120,6 +120,22 @@ interface CodexFormFieldsProps {
 
 type CodexCatalogRow = CodexCatalogModel & { rowId: string };
 
+/**
+ * ChatGPT 桌面版（powered by Codex）的模型 picker 是硬编码白名单，只认 codex
+ * 二进制里编译进去的官方模型 slug。第三方模型写进 catalog 也不会出现在 picker 里。
+ * 把这些官方 slug 加到映射下拉，让用户把自定义模型映射到官方槽位上：catalog 条目
+ * 用官方 slug（picker 里能看到），代理层再把官方 slug 转发到真实模型。
+ */
+const CODEX_OFFICIAL_MODEL_SLOTS: FetchedModel[] = [
+  { id: "gpt-5.6-sol", ownedBy: "Codex 官方模型" },
+  { id: "gpt-5.6-terra", ownedBy: "Codex 官方模型" },
+  { id: "gpt-5.6-luna", ownedBy: "Codex 官方模型" },
+  { id: "gpt-5.5", ownedBy: "Codex 官方模型" },
+  { id: "gpt-5.4", ownedBy: "Codex 官方模型" },
+  { id: "gpt-5.4-mini", ownedBy: "Codex 官方模型" },
+  { id: "gpt-5.2", ownedBy: "Codex 官方模型" },
+];
+
 function createCatalogRow(seed?: Partial<CodexCatalogModel>): CodexCatalogRow {
   return {
     rowId: crypto.randomUUID(),
@@ -1005,19 +1021,20 @@ export function CodexFormFields({
                             })}
                             className="flex-1"
                           />
-                          {fetchedModels.length > 0 && (
-                            <ModelDropdown
-                              models={fetchedModels}
-                              onSelect={(id) =>
-                                handleUpdateCatalogRow(index, {
-                                  model: id,
-                                  displayName: row.displayName?.trim()
-                                    ? row.displayName
-                                    : id,
-                                })
-                              }
-                            />
-                          )}
+                          <ModelDropdown
+                            models={[
+                              ...CODEX_OFFICIAL_MODEL_SLOTS,
+                              ...fetchedModels,
+                            ]}
+                            onSelect={(id) =>
+                              handleUpdateCatalogRow(index, {
+                                model: id,
+                                displayName: row.displayName?.trim()
+                                  ? row.displayName
+                                  : id,
+                              })
+                            }
+                          />
                         </div>
                         <Input
                           type="number"

@@ -5,6 +5,7 @@ import { type AppId } from "@/lib/api";
 import { useUsageQuery } from "@/lib/query/queries";
 import { UsageData, Provider } from "@/types";
 import { TierBadge } from "@/components/SubscriptionQuotaFooter";
+import { isJsonExtra } from "@/utils/usageDisplay";
 import type { QuotaTier } from "@/types/subscription";
 
 interface UsageFooterProps {
@@ -260,8 +261,8 @@ const UsageFooter: React.FC<UsageFooterProps> = ({
             </span>
           )}
 
-          {/* 扩展字段 extra */}
-          {firstUsage.extra && (
+          {/* 扩展字段 extra（JSON 明细不展示） */}
+          {firstUsage.extra && !isJsonExtra(firstUsage.extra) && (
             <span
               className="text-gray-500 dark:text-gray-400 truncate max-w-[150px]"
               title={firstUsage.extra}
@@ -353,7 +354,7 @@ const UsagePlanItem: React.FC<{ data: UsageData }> = ({ data }) => {
         className="text-xs text-gray-500 dark:text-gray-400 min-w-0 flex items-center gap-2"
         style={{ width: "30%" }}
       >
-        {extra && (
+        {extra && !isJsonExtra(extra) && (
           <span
             className={`truncate ${isExpired ? "text-red-500 dark:text-red-400" : ""}`}
             title={extra}
@@ -419,9 +420,24 @@ const UsagePlanItem: React.FC<{ data: UsageData }> = ({ data }) => {
           </>
         )}
 
-        {unit && (
-          <span className="text-gray-500 dark:text-gray-400">{unit}</span>
-        )}
+        {/* 单位（USD / % / tokens …）：仅在有至少一个数值时才显示，避免本地模型
+            查不到余额时只剩一个悬空的 "USD"。 */}
+        {unit &&
+          (total !== undefined ||
+            used !== undefined ||
+            remaining !== undefined) && (
+            <span className="text-gray-500 dark:text-gray-400">{unit}</span>
+          )}
+
+        {/* 无任何数值（本地模型 / 空响应）：显示中性占位，不报"已失效"。 */}
+        {total === undefined &&
+          used === undefined &&
+          remaining === undefined &&
+          !isExpired && (
+            <span className="text-gray-400 dark:text-gray-600">
+              {t("usage.noData")}
+            </span>
+          )}
       </div>
     </div>
   );

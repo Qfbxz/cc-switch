@@ -4,6 +4,8 @@ interface UsageSummaryLabels {
   invalid: string;
   remaining: string;
   used: string;
+  /** 无可展示数据（但 isValid 不为 false）时的中性占位，避免误报"已失效"。 */
+  noData: string;
 }
 
 function formatNumber(value: number): string {
@@ -18,6 +20,12 @@ function formatValue(value: number, unit?: string): string {
   return unit === "%"
     ? `${formatNumber(value)}%`
     : `${formatNumber(value)} ${unit}`;
+}
+
+/** extra 为 JSON 明细（如 local_tokens 的 {requests/input/output/cacheRead}）时
+ * 不展示：UI 里显示原始 JSON 太噪，纯文本 extra（如重置日期）保留。 */
+export function isJsonExtra(extra: string): boolean {
+  return extra.trim().startsWith("{");
 }
 
 function isNumber(value: unknown): value is number {
@@ -55,13 +63,19 @@ export function formatUsageDataSummary(
     return `${planPrefix}${data.invalidMessage || labels.invalid}`;
   }
 
+  const extra =
+    data.extra && !isJsonExtra(data.extra) ? data.extra : null;
+
   const parts = [
     formatUsed(data, labels),
     isNumber(data.remaining)
       ? `${labels.remaining} ${formatValue(data.remaining, data.unit)}`
       : null,
-    data.extra || null,
+    extra,
   ].filter((part): part is string => Boolean(part));
 
-  return `${planPrefix}${parts.join(" / ") || labels.invalid}`;
+  // 关键：parts 为空（脚本没返回 used/remaining/extra）时不能回退成 labels.invalid
+  // （"已失效"），否则本地模型/空响应会显示"成功！已失效"这种自相矛盾的结果。
+  // isValid !== false 说明凭据本身没问题，只是没有可展示的数值 → 用中性占位。
+  return `${planPrefix}${parts.join(" / ") || labels.noData}`;
 }

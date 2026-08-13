@@ -1518,7 +1518,9 @@
       "codex": "Codex",
       "gemini": "Gemini",
       "opencode": "OpenCode",
-      "grokbuild": "Grok Build"
+      "grokbuild": "Grok Build",
+      "kimi-desktop": "Kimi Desktop",
+      "kimi-cli": "Kimi CLI"
     },
     "rawInputLabel": "原始",
     "rebuildCodex": {
@@ -1552,6 +1554,7 @@
     "refreshUsage": "利用状況を更新",
     "planUsage": "プラン利用状況",
     "invalid": "期限切れ",
+    "noData": "データなし",
     "total": "合計:",
     "used": "使用:",
     "remaining": "残り:",
@@ -1681,6 +1684,7 @@
     "templateTokenPlan": "Token Plan",
     "templateBalance": "公式",
     "templateOfficialSubscription": "公式サブスクリプション",
+    "templateLocalTokens": "ローカルトークン使用量",
     "copilotAutoAuth": "OAuth 認証を自動使用、手動設定不要",
     "tokenPlanHint": "プロバイダーのAPI KeyとBase URLを使用してToken Planクォータを自動クエリ",
     "balanceHint": "プロバイダーのAPI Keyを使用してアカウント残高を自動クエリ",
