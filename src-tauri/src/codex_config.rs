@@ -548,6 +548,64 @@ fn codex_catalog_input_modalities(
     modalities.iter().map(|item| (*item).to_string()).collect()
 }
 
+/// ChatGPT 桌面版（powered by Codex）的模型 picker 硬编码白名单——只有这些 slug
+/// 能在 picker 里显示。第三方模型映射到这些槽位上：catalog 条目的 slug 用官方值
+/// （picker 能识别），代理层再把官方 slug 转发到实际第三方模型。
+///
+/// 动态从 `codex debug models --bundled` 拉取，避免硬编码随版本过期。
+/// 进程生命周期内缓存（OnceLock），但仅在成功时缓存——失败返回 None 不缓存，
+/// 允许下次重试（首次启动时 PATH 可能还没就绪）。
+static CODEX_BUNDLED_SLUGS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+
+pub fn fetch_codex_bundled_slugs() -> Vec<String> {
+    // 已缓存直接返回
+    if let Some(cached) = CODEX_BUNDLED_SLUGS.get() {
+        return cached.clone();
+    }
+    let candidates = codex_cli_candidates();
+    log::info!("[CODEX-OFFICIAL] 搜索到 {} 个 codex 候选", candidates.len());
+    for candidate in &candidates {
+        let output = match codex_bundled_models_command(candidate).output() {
+            Ok(o) if o.status.success() => o,
+            Ok(o) => {
+                log::warn!(
+                    "[CODEX-OFFICIAL] {} debug models --bundled 退出码 {:?}: {}",
+                    candidate.display(),
+                    o.status.code(),
+                    String::from_utf8_lossy(&o.stderr).chars().take(200).collect::<String>()
+                );
+                continue;
+            }
+            Err(e) => {
+                log::warn!("[CODEX-OFFICIAL] {} 无法执行: {e}", candidate.display());
+                continue;
+            }
+        };
+        let catalog: Value = match serde_json::from_slice(&output.stdout) {
+            Ok(v) => v,
+            Err(e) => {
+                log::warn!("[CODEX-OFFICIAL] {} 输出解析失败: {e}", candidate.display());
+                continue;
+            }
+        };
+        if let Some(models) = catalog.get("models").and_then(|d| d.as_array()) {
+            let slugs: Vec<String> = models
+                .iter()
+                .filter_map(|m| m.get("slug").and_then(|s| s.as_str()).map(String::from))
+                .collect();
+            log::info!("[CODEX-OFFICIAL] {} 返回 {} 个官方模型", candidate.display(), slugs.len());
+            if !slugs.is_empty() {
+                let _ = CODEX_BUNDLED_SLUGS.set(slugs.clone());
+                return slugs;
+            }
+        } else {
+            log::warn!("[CODEX-OFFICIAL] {} 输出缺少 models 数组", candidate.display());
+        }
+    }
+    log::warn!("[CODEX-OFFICIAL] 未找到任何 codex 二进制或全部失败");
+    Vec::new()
+}
+
 fn codex_catalog_model_entry(
     template: &Value,
     spec: &CodexCatalogModelSpec,
@@ -562,7 +620,15 @@ fn codex_catalog_model_entry(
 
     let display_name = spec.display_name.as_deref().unwrap_or(&spec.model);
     let context_window = spec.context_window.unwrap_or(default_context_window);
-    entry_obj.insert("slug".to_string(), json!(spec.model));
+    // 当 displayName 匹配官方模型 slug 时，catalog 的 slug 取 displayName
+    // （ChatGPT 桌面版 picker 白名单能识别），实际请求模型（spec.model）由代理层映射。
+    let official_slugs = fetch_codex_bundled_slugs();
+    let slug = if official_slugs.iter().any(|s| s == display_name) {
+        display_name
+    } else {
+        spec.model.as_str()
+    };
+    entry_obj.insert("slug".to_string(), json!(slug));
     entry_obj.insert("display_name".to_string(), json!(display_name));
     entry_obj.insert("description".to_string(), json!(display_name));
     entry_obj.insert("context_window".to_string(), json!(context_window));
@@ -669,10 +735,6 @@ fn codex_catalog_model_specs(settings: &Value) -> Vec<CodexCatalogModelSpec> {
             continue;
         };
 
-        if !seen.insert(model.to_string()) {
-            continue;
-        }
-
         let display_name = model_config
             .get("displayName")
             .or_else(|| model_config.get("display_name"))
@@ -680,6 +742,13 @@ fn codex_catalog_model_specs(settings: &Value) -> Vec<CodexCatalogModelSpec> {
             .map(str::trim)
             .filter(|name| !name.is_empty())
             .map(str::to_string);
+
+        // 去重 key 用 (model, displayName) 组合：多个官方槽位可以映射到同一个
+        // 第三方模型（model 相同但 displayName 不同），不应被当作重复条目丢弃。
+        let dedup_key = (model.to_string(), display_name.clone());
+        if !seen.insert(dedup_key) {
+            continue;
+        }
         let context_window = parse_codex_positive_u64(
             model_config
                 .get("contextWindow")
@@ -913,6 +982,15 @@ fn codex_bundled_models_command(candidate: &Path) -> Command {
     command
         .args(["debug", "models", "--bundled"])
         .stdin(Stdio::null());
+
+    // npm 安装的 codex 是 Node.js 脚本（shebang #!/usr/bin/env node），
+    // Tauri app 启动时 PATH 可能不含 node。把 codex 所在目录（nvm 下与 node 同目录）
+    // 加到 PATH 前面，确保 node 可找到。
+    if let Some(bin_dir) = candidate.parent() {
+        let current_path = std::env::var_os("PATH").unwrap_or_default();
+        let new_path = format!("{}:{}", bin_dir.display(), current_path.to_string_lossy());
+        command.env("PATH", new_path);
+    }
 
     // A release build uses the Windows GUI subsystem, so a console child that
     // is created without this flag gets its own transient console window. npm

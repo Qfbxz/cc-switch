@@ -148,10 +148,13 @@ export const normalizeCodexCatalogModelsForSave = (
 
   for (const item of models) {
     const model = item.model.trim();
-    if (!model || seen.has(model)) continue;
-    seen.add(model);
+    if (!model) continue;
+    // 去重 key 用 (model, displayName)：多个官方槽位可以映射到同一个第三方模型
+    const displayName = item.displayName?.trim() ?? "";
+    const dedupKey = `${model}\0${displayName}`;
+    if (seen.has(dedupKey)) continue;
+    seen.add(dedupKey);
 
-    const displayName = item.displayName?.trim();
     const rawContextWindow = String(item.contextWindow ?? "").replace(
       /[^\d]/g,
       "",

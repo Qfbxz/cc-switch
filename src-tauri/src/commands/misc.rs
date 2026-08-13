@@ -1539,11 +1539,10 @@ fn tool_executable_candidates(tool: &str, dir: &Path) -> Vec<std::path::PathBuf>
     }
 }
 
-/// 工具标识 → 实际可执行文件名。绝大多数工具两者相同；Kimi CLI 的命令是 `kimi-code`。
+/// 工具标识 → 实际可执行文件名。绝大多数工具两者相同；Kimi CLI 的命令是 `kimi`。
 fn binary_name_for(tool: &str) -> &str {
     match tool {
-        "kimi-cli" => "kimi-code",
-        "kimi-desktop" => "kimi-desktop",
+        "kimi-cli" => "kimi",
         other => other,
     }
 }
@@ -1588,6 +1587,10 @@ fn build_tool_search_paths(tool: &str) -> Vec<std::path::PathBuf> {
         push_unique_path(&mut search_paths, home.join(".npm-global/bin"));
         push_unique_path(&mut search_paths, home.join("n/bin"));
         push_unique_path(&mut search_paths, home.join(".volta/bin"));
+        // Kimi CLI 安装在 ~/.kimi-code/bin/
+        if tool == "kimi-cli" {
+            push_unique_path(&mut search_paths, home.join(".kimi-code/bin"));
+        }
         extend_mise_node_search_paths(&mut search_paths, &home);
     }
 
@@ -1779,6 +1782,27 @@ fn run_windows_tool_version_command(
 fn scan_cli_version(tool: &str) -> ShellProbe {
     #[cfg(not(target_os = "windows"))]
     use std::process::Command;
+
+    // Kimi Desktop 是 GUI app（/Applications/Kimi.app），没有 CLI 二进制；
+    // 从 Info.plist 读版本号。
+    #[cfg(target_os = "macos")]
+    if tool == "kimi-desktop" {
+        let plist = "/Applications/Kimi.app/Contents/Info.plist";
+        if std::path::Path::new(plist).exists() {
+            if let Ok(out) = Command::new("/usr/libexec/PlistBuddy")
+                .args(["-c", "Print CFBundleShortVersionString", plist])
+                .output()
+            {
+                if out.status.success() {
+                    let ver = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                    if !ver.is_empty() {
+                        return ShellProbe::Found(ver);
+                    }
+                }
+            }
+        }
+        return ShellProbe::NotFound(NOT_INSTALLED.to_string());
+    }
 
     let search_paths = build_tool_search_paths(tool);
     let current_path = std::env::var_os("PATH")
@@ -6164,14 +6188,13 @@ mod tests {
 
     #[cfg(not(target_os = "windows"))]
     #[test]
-    fn tool_executable_candidates_kimi_cli_maps_to_kimi_code_binary() {
-        // Kimi CLI 的 npm 包 @moonshot-ai/kimi-code 安装出的命令是 kimi-code，
-        // 不是 kimi-cli；探测必须找对二进制名才能发现安装。
+    fn tool_executable_candidates_kimi_cli_maps_to_kimi_binary() {
+        // Kimi CLI 的命令是 `kimi`（安装在 ~/.kimi-code/bin/kimi），
+        // 不是 kimi-cli 也不是 kimi-code；探测必须找对二进制名才能发现安装。
         let dir = PathBuf::from("/usr/local/bin");
         let candidates = tool_executable_candidates("kimi-cli", &dir);
-        assert_eq!(candidates, vec![PathBuf::from("/usr/local/bin/kimi-code")]);
-        assert_eq!(binary_name_for("kimi-cli"), "kimi-code");
-        assert_eq!(binary_name_for("kimi-desktop"), "kimi-desktop");
+        assert_eq!(candidates, vec![PathBuf::from("/usr/local/bin/kimi")]);
+        assert_eq!(binary_name_for("kimi-cli"), "kimi");
         // 未特别映射的工具：二进制名 == 工具名
         assert_eq!(binary_name_for("claude"), "claude");
     }

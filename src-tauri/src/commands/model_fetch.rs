@@ -113,6 +113,13 @@ pub async fn fetch_models_for_config(
     .await
 }
 
+/// 获取 Codex 内置官方模型 slug 列表（从 `codex debug models --bundled` 动态拉取）。
+/// 供前端 Codex 映射表的「菜单显示名」下拉使用——用户把第三方模型映射到这些官方槽位上。
+#[tauri::command]
+pub async fn get_codex_official_models() -> Result<Vec<String>, String> {
+    Ok(crate::codex_config::fetch_codex_bundled_slugs())
+}
+
 #[cfg(test)]
 mod tests {
     use super::{parse_opencode_models, OpenCodeModelRef};

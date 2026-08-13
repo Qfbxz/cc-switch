@@ -46,6 +46,7 @@ import type {
   ProviderCategory,
 } from "@/types";
 import type { AppId } from "@/lib/api";
+import { invoke } from "@tauri-apps/api/core";
 
 interface EndpointCandidate {
   url: string;
@@ -125,16 +126,9 @@ type CodexCatalogRow = CodexCatalogModel & { rowId: string };
  * 二进制里编译进去的官方模型 slug。第三方模型写进 catalog 也不会出现在 picker 里。
  * 把这些官方 slug 加到映射下拉，让用户把自定义模型映射到官方槽位上：catalog 条目
  * 用官方 slug（picker 里能看到），代理层再把官方 slug 转发到真实模型。
+ *
+ * 列表从 `codex debug models --bundled` 动态拉取，避免硬编码随版本过期。
  */
-const CODEX_OFFICIAL_MODEL_SLOTS: FetchedModel[] = [
-  { id: "gpt-5.6-sol", ownedBy: "Codex 官方模型" },
-  { id: "gpt-5.6-terra", ownedBy: "Codex 官方模型" },
-  { id: "gpt-5.6-luna", ownedBy: "Codex 官方模型" },
-  { id: "gpt-5.5", ownedBy: "Codex 官方模型" },
-  { id: "gpt-5.4", ownedBy: "Codex 官方模型" },
-  { id: "gpt-5.4-mini", ownedBy: "Codex 官方模型" },
-  { id: "gpt-5.2", ownedBy: "Codex 官方模型" },
-];
 
 function createCatalogRow(seed?: Partial<CodexCatalogModel>): CodexCatalogRow {
   return {
@@ -231,6 +225,19 @@ export function CodexFormFields({
 
   const [fetchedModels, setFetchedModels] = useState<FetchedModel[]>([]);
   const [isFetchingModels, setIsFetchingModels] = useState(false);
+  const [codexOfficialSlots, setCodexOfficialSlots] = useState<FetchedModel[]>(
+    [],
+  );
+
+  useEffect(() => {
+    invoke<string[]>("get_codex_official_models")
+      .then((slugs) =>
+        setCodexOfficialSlots(
+          slugs.map((slug) => ({ id: slug, ownedBy: "Codex 官方模型" })),
+        ),
+      )
+      .catch(() => {});
+  }, []);
   // 拉取请求序号：请求身份（Base URL / 完整地址开关 / API Key / 自定义 UA）
   // 一变即自增，清空旧列表并作废在途响应——/models 结果可能按 Key 的模型
   // 授权返回，换号后残留旧列表会误导选择
@@ -391,6 +398,14 @@ export function CodexFormFields({
     }
     const seq = ++fetchModelsSeqRef.current;
     setIsFetchingModels(true);
+    // 同时刷新 Codex 官方模型列表（后端 OnceCell 缓存，开销极低）
+    invoke<string[]>("get_codex_official_models")
+      .then((slugs) =>
+        setCodexOfficialSlots(
+          slugs.map((slug) => ({ id: slug, ownedBy: "Codex 官方模型" })),
+        ),
+      )
+      .catch(() => {});
     fetchModelsForConfig(
       codexBaseUrl,
       codexApiKey,
@@ -985,23 +1000,34 @@ export function CodexFormFields({
                         key={row.rowId}
                         className="grid grid-cols-1 gap-2 md:grid-cols-[1fr_1fr_140px_36px]"
                       >
-                        <Input
-                          value={row.displayName ?? ""}
-                          onChange={(event) =>
-                            handleUpdateCatalogRow(index, {
-                              displayName: event.target.value,
-                            })
-                          }
-                          placeholder={t(
-                            "codexConfig.catalogDisplayNamePlaceholder",
-                            {
-                              defaultValue: "例如: DeepSeek V4 Flash",
-                            },
-                          )}
-                          aria-label={t("codexConfig.catalogColumnDisplay", {
-                            defaultValue: "菜单显示名",
-                          })}
-                        />
+                        <div className="flex gap-1">
+                          <Input
+                            value={row.displayName ?? ""}
+                            onChange={(event) =>
+                              handleUpdateCatalogRow(index, {
+                                displayName: event.target.value,
+                              })
+                            }
+                            placeholder={t(
+                              "codexConfig.catalogDisplayNamePlaceholder",
+                              {
+                                defaultValue: "例如: DeepSeek V4 Flash",
+                              },
+                            )}
+                            aria-label={t("codexConfig.catalogColumnDisplay", {
+                              defaultValue: "菜单显示名",
+                            })}
+                            className="flex-1"
+                          />
+                          <ModelDropdown
+                              models={codexOfficialSlots}
+                              onSelect={(id) =>
+                                handleUpdateCatalogRow(index, {
+                                  displayName: id,
+                                })
+                              }
+                            />
+                        </div>
                         <div className="flex gap-1">
                           <Input
                             value={row.model}
@@ -1021,20 +1047,19 @@ export function CodexFormFields({
                             })}
                             className="flex-1"
                           />
-                          <ModelDropdown
-                            models={[
-                              ...CODEX_OFFICIAL_MODEL_SLOTS,
-                              ...fetchedModels,
-                            ]}
-                            onSelect={(id) =>
-                              handleUpdateCatalogRow(index, {
-                                model: id,
-                                displayName: row.displayName?.trim()
-                                  ? row.displayName
-                                  : id,
-                              })
-                            }
-                          />
+                          {fetchedModels.length > 0 && (
+                            <ModelDropdown
+                              models={fetchedModels}
+                              onSelect={(id) =>
+                                handleUpdateCatalogRow(index, {
+                                  model: id,
+                                  displayName: row.displayName?.trim()
+                                    ? row.displayName
+                                    : id,
+                                })
+                              }
+                            />
+                          )}
                         </div>
                         <Input
                           type="number"
