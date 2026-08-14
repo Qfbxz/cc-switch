@@ -618,18 +618,29 @@ fn codex_catalog_model_entry(
         return json!({});
     };
 
-    let display_name = spec.display_name.as_deref().unwrap_or(&spec.model);
+    let official_name = spec.display_name.as_deref().unwrap_or(&spec.model);
     let context_window = spec.context_window.unwrap_or(default_context_window);
-    // 当 displayName 匹配官方模型 slug 时，catalog 的 slug 取 displayName
-    // （ChatGPT 桌面版 picker 白名单能识别），实际请求模型（spec.model）由代理层映射。
+    // ChatGPT 桌面版（powered by Codex）的模型 picker 硬编码白名单——只有官方 slug
+    // 能在 picker 里显示。所以 catalog 的 slug 必须用官方值（picker 才认），实际
+    // 上游模型（spec.model）由代理层映射。
     let official_slugs = fetch_codex_bundled_slugs();
-    let slug = if official_slugs.iter().any(|s| s == display_name) {
-        display_name
+    let is_official_slug = official_slugs.iter().any(|s| s == official_name);
+    let slug = if is_official_slug {
+        official_name
     } else {
         spec.model.as_str()
     };
+    // 当官方 slug 与实际上游模型不同时，display_name 追加 "→ <第三方模型>"，
+    // 让用户在 picker 里直接看到真实模型（如 "gpt-5.6-sol → glm-5.2"）。
+    // slug 不变，不影响 picker 白名单识别和代理层路由。非官方 display_name
+    // （如自定义别名）保持原样。
+    let display_name: String = if is_official_slug && official_name != spec.model.as_str() {
+        format!("{official_name} → {}", spec.model)
+    } else {
+        official_name.to_string()
+    };
     entry_obj.insert("slug".to_string(), json!(slug));
-    entry_obj.insert("display_name".to_string(), json!(display_name));
+    entry_obj.insert("display_name".to_string(), json!(display_name.clone()));
     entry_obj.insert("description".to_string(), json!(display_name));
     entry_obj.insert("context_window".to_string(), json!(context_window));
     entry_obj.insert("max_context_window".to_string(), json!(context_window));

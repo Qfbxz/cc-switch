@@ -56,23 +56,29 @@ export function generateThirdPartyAuth(apiKey: string): Record<string, any> {
 
 /**
  * 生成第三方供应商的 config.toml
+ *
+ * `wireApi`：上游实际使用的 API 协议。绝大多数 OpenAI 兼容网关走 Responses API
+ * (`"responses"`)；LM Studio 等本地推理引擎的 `/responses` 实现不支持 Codex 的
+ * `local_shell_call` / `custom_tool_call` 等 input 项类型（返回 400
+ * "Invalid type for 'input'"），必须降级到 Chat Completions (`"chat"`)。
  */
 export function generateThirdPartyConfig(
   providerName: string,
   baseUrl: string,
   modelName = "gpt-5.6-sol",
+  wireApi: "responses" | "chat" = "responses",
 ): string {
   const tomlString = (value: string) => JSON.stringify(value);
 
   return `model_provider = "custom"
 model = ${tomlString(modelName)}
-model_reasoning_effort = "high"
+model_reasoning_effort = "xhigh"
 disable_response_storage = true
 
 [model_providers.custom]
 name = ${tomlString(providerName)}
 base_url = ${tomlString(baseUrl)}
-wire_api = "responses"
+wire_api = ${tomlString(wireApi)}
 requires_openai_auth = true`;
 }
 
@@ -1664,6 +1670,7 @@ base_url = "https://cc-api.pipellm.ai/v1"`,
       "lmstudio",
       "http://localhost:1234/v1",
       "lmstudio-default",
+      "chat",
     ),
     endpointCandidates: ["http://localhost:1234/v1"],
     category: "third_party",

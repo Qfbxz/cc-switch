@@ -7,6 +7,24 @@ import { UsageData, Provider } from "@/types";
 import { TierBadge } from "@/components/SubscriptionQuotaFooter";
 import { isJsonExtra } from "@/utils/usageDisplay";
 import type { QuotaTier } from "@/types/subscription";
+import { formatTokensShort, getResolvedLang } from "@/components/usage/format";
+
+/**
+ * 格式化用量数值。token 类单位用紧凑显示（万/M/B），其他单位（USD、% 等）
+ * 保留两位小数。total = -1 表示无限额度，显示 ∞。
+ */
+function formatPlanValue(
+  value: number | undefined,
+  unit: string | undefined,
+  lang: string,
+): string {
+  if (value === undefined) return "";
+  if (value === -1) return "∞";
+  if (unit?.toLowerCase().includes("token")) {
+    return formatTokensShort(value, lang);
+  }
+  return value.toFixed(2);
+}
 
 interface UsageFooterProps {
   provider: Provider;
@@ -52,7 +70,8 @@ const UsageFooter: React.FC<UsageFooterProps> = ({
   isInConfig = false,
   inline = false,
 }) => {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const lang = getResolvedLang(i18n);
   const isTokenPlan =
     provider.meta?.usage_script?.templateType === "token_plan";
 
@@ -228,7 +247,7 @@ const UsageFooter: React.FC<UsageFooterProps> = ({
                 {t("usage.used")}
               </span>
               <span className="tabular-nums text-gray-600 dark:text-gray-400 font-medium">
-                {firstUsage.used.toFixed(2)}
+                {formatPlanValue(firstUsage.used, firstUsage.unit, lang)}
               </span>
             </div>
           )}
@@ -249,7 +268,7 @@ const UsageFooter: React.FC<UsageFooterProps> = ({
                       : "text-green-600 dark:text-green-400"
                 }`}
               >
-                {firstUsage.remaining.toFixed(2)}
+                {formatPlanValue(firstUsage.remaining, firstUsage.unit, lang)}
               </span>
             </div>
           )}
@@ -315,7 +334,8 @@ const UsageFooter: React.FC<UsageFooterProps> = ({
 
 // 单个套餐数据展示组件
 const UsagePlanItem: React.FC<{ data: UsageData }> = ({ data }) => {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const lang = getResolvedLang(i18n);
   const {
     planName,
     extra,
@@ -381,7 +401,7 @@ const UsagePlanItem: React.FC<{ data: UsageData }> = ({ data }) => {
               {t("usage.total")}
             </span>
             <span className="tabular-nums text-gray-600 dark:text-gray-400">
-              {total === -1 ? "∞" : total.toFixed(2)}
+              {formatPlanValue(total, unit, lang)}
             </span>
             <span className="text-gray-400 dark:text-gray-600">|</span>
           </>
@@ -394,7 +414,7 @@ const UsagePlanItem: React.FC<{ data: UsageData }> = ({ data }) => {
               {t("usage.used")}
             </span>
             <span className="tabular-nums text-gray-600 dark:text-gray-400">
-              {used.toFixed(2)}
+              {formatPlanValue(used, unit, lang)}
             </span>
             <span className="text-gray-400 dark:text-gray-600">|</span>
           </>
@@ -415,7 +435,7 @@ const UsagePlanItem: React.FC<{ data: UsageData }> = ({ data }) => {
                     : "text-green-600 dark:text-green-400"
               }`}
             >
-              {remaining.toFixed(2)}
+              {formatPlanValue(remaining, unit, lang)}
             </span>
           </>
         )}

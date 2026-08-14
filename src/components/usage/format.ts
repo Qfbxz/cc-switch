@@ -68,9 +68,9 @@ export function getResolvedLang(i18n: I18nLike): string {
 /**
  * Token 数量的紧凑显示。
  *
- * Why: 中日文用户期待 "亿/万" 量纲；英文用户期待 K/M/B。共用同一份格式化
- * 逻辑避免 Hero 卡和分应用卡显示不一致。`compactDecimals=2` 用于 Hero
- * 大数副标（更精确），默认 1 位用于卡片副字段。
+ * Why: 中日文用户期待 "万" 量纲；英文用户期待 K/M/B。中文区在大数时改用
+ * 国际通用的 M/B（而非 "亿"），与英文显示一致，避免跨语言对比时换算困难。
+ * `compactDecimals=2` 用于 Hero 大数副标（更精确），默认 1 位用于卡片副字段。
  */
 export function formatTokensShort(
   value: number,
@@ -81,12 +81,14 @@ export function formatTokensShort(
   const decimals = compactDecimals;
   const normalizedLang = normalizeLanguageTag(lang);
   if (isTraditionalChineseLanguage(normalizedLang)) {
-    if (value >= 1e8) return `${(value / 1e8).toFixed(2)} 億`;
+    if (value >= 1e8) return `${(value / 1e8).toFixed(2)}B`;
+    if (value >= 1e6) return `${(value / 1e6).toFixed(2)}M`;
     if (value >= 1e4) return `${(value / 1e4).toFixed(decimals)} 萬`;
     return value.toLocaleString("zh-TW");
   }
   if (normalizedLang.startsWith("zh") || normalizedLang.startsWith("ja")) {
-    if (value >= 1e8) return `${(value / 1e8).toFixed(2)} 亿`;
+    if (value >= 1e8) return `${(value / 1e8).toFixed(2)}B`;
+    if (value >= 1e6) return `${(value / 1e6).toFixed(2)}M`;
     if (value >= 1e4) return `${(value / 1e4).toFixed(decimals)} 万`;
     return value.toLocaleString();
   }

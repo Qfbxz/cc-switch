@@ -2529,6 +2529,49 @@ impl ProxyService {
         Ok(())
     }
 
+    /// Codex 桌面版（ChatGPT.app）把模型列表缓存在 Electron Local Storage
+    /// (`~/Library/Application Support/Codex/Local Storage/leveldb`，键 `catalog6`)。
+    /// 该缓存跨 app 重启保留，不会随 config.toml / catalog 文件变更而失效——
+    /// Codex 引擎不监听文件变更，只有退出 ChatGPT → 删除 Local Storage → 重开
+    /// 才能让 provider/模型显示同步更新。ChatGPT.app 会自动重新拉起 Codex 引擎。
+    /// 仅 Codex 使用，Claude/Gemini 等前端架构不同不需要此刷新。
+    fn refresh_codex_desktop_ui() {
+        std::thread::spawn(|| {
+            // 稍等让 cc-switch UI / 托盘更新完成
+            std::thread::sleep(std::time::Duration::from_millis(500));
+
+            // 1. 优雅退出 ChatGPT
+            let _ = std::process::Command::new("osascript")
+                .args(["-e", "tell application \"ChatGPT\" to quit"])
+                .output();
+            std::thread::sleep(std::time::Duration::from_secs(3));
+
+            // 2. 强制退出兜底
+            let _ = std::process::Command::new("pkill")
+                .args(["-f", "ChatGPT.app/Contents/MacOS/ChatGPT"])
+                .output();
+            std::thread::sleep(std::time::Duration::from_secs(2));
+
+            // 3. 删除 Local Storage leveldb（清除 catalog6 模型列表缓存）
+            if let Some(home) = std::env::var_os("HOME") {
+                let leveldb = std::path::Path::new(&home)
+                    .join("Library/Application Support/Codex/Local Storage/leveldb");
+                if leveldb.exists() {
+                    if let Err(e) = std::fs::remove_dir_all(&leveldb) {
+                        log::warn!("[FO-004] 删除 Codex Local Storage 失败: {e}");
+                    }
+                }
+            }
+
+            // 4. 重新打开 ChatGPT（新进程会拉起 Codex 引擎，读取最新 catalog）
+            let _ = std::process::Command::new("open")
+                .args(["-a", "ChatGPT"])
+                .output();
+
+            log::info!("[FO-004] ChatGPT 已重启，Codex Local Storage 模型缓存已清除");
+        });
+    }
+
     pub async fn hot_switch_provider(
         &self,
         app_type: &str,
@@ -2714,6 +2757,13 @@ impl ProxyService {
             {
                 log::warn!("热切换：更新 cc-switch type 失败: {e}");
             }
+        }
+
+        // Codex 桌面版：切换后清除 Local Storage 模型缓存并重启 ChatGPT，
+        // 让 provider/模型显示无痛刷新。Codex 引擎不监听文件变更，Local Storage
+        // 缓存跨重启保留，只有退出 + 清缓存 + 重开才能同步显示。
+        if logical_target_changed && matches!(app_type_enum, AppType::Codex) {
+            Self::refresh_codex_desktop_ui();
         }
 
         Ok(HotSwitchOutcome {
