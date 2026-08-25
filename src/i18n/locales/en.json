@@ -1819,7 +1819,9 @@
         "grokbuild": "Grok Build",
         "opencode": "OpenCode",
         "openclaw": "OpenClaw",
-        "hermes": "Hermes"
+        "hermes": "Hermes",
+        "kimi-desktop": "Kimi Desktop",
+        "kimi-cli": "Kimi CLI"
       }
     },
     "userLevelPath": "User-level MCP path",

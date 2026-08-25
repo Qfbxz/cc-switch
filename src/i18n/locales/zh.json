@@ -1583,7 +1583,7 @@
     "liveEndTime": "结束时间跟随当前时刻",
     "liveEndTimeNow": "现在",
     "input": "Input",
-    "output": "Output",
+    "output": "新增输出",
     "cacheWrite": "创建",
     "cacheWriteNotReported": "OpenAI 协议不区分缓存写入，仅上报缓存命中",
     "cacheWritePartial": "部分协议（如 OpenAI）不上报缓存写入，数值可能偏低",
@@ -1819,7 +1819,9 @@
         "grokbuild": "Grok Build",
         "opencode": "OpenCode",
         "openclaw": "OpenClaw",
-        "hermes": "Hermes"
+        "hermes": "Hermes",
+        "kimi-desktop": "Kimi 桌面版",
+        "kimi-cli": "Kimi CLI"
       }
     },
     "userLevelPath": "用户级 MCP 配置路径",

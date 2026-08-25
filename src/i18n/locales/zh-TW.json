@@ -1584,7 +1584,7 @@
     "liveEndTime": "結束時間跟隨當前時刻",
     "liveEndTimeNow": "現在",
     "input": "Input",
-    "output": "Output",
+    "output": "新增輸出",
     "cacheWrite": "建立",
     "cacheWriteNotReported": "OpenAI 協定不區分快取建立，僅上報快取命中",
     "cacheWritePartial": "部分協定（如 OpenAI）不上報快取建立，數值可能偏低",
@@ -1820,7 +1820,9 @@
         "grokbuild": "Grok Build",
         "opencode": "OpenCode",
         "openclaw": "OpenClaw",
-        "hermes": "Hermes"
+        "hermes": "Hermes",
+        "kimi-desktop": "Kimi 桌面版",
+        "kimi-cli": "Kimi CLI"
       }
     },
     "userLevelPath": "使用者級 MCP 設定路徑",

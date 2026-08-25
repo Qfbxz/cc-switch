@@ -1,3 +1,4 @@
+import { formatTokensShort } from "@/components/usage/format";
 import type { UsageData } from "@/types";
 
 interface UsageSummaryLabels {
@@ -12,9 +13,18 @@ function formatNumber(value: number): string {
   return Number.isInteger(value) ? value.toString() : value.toFixed(2);
 }
 
-function formatValue(value: number, unit?: string): string {
+/** token 类单位（local_tokens：OpenCode Zen 免费模型 / LM Studio）走紧凑显示
+ * （中文 万/亿，英文 K/M/B），与用量页 formatTokensShort 一致。 */
+function isTokenUnit(unit: string | undefined): boolean {
+  return !!unit && unit.toLowerCase().includes("token");
+}
+
+function formatValue(value: number, unit?: string, lang?: string): string {
   if (!unit) {
     return formatNumber(value);
+  }
+  if (isTokenUnit(unit)) {
+    return `${formatTokensShort(value, lang ?? "en")} ${unit}`;
   }
 
   return unit === "%"
@@ -35,6 +45,7 @@ function isNumber(value: unknown): value is number {
 function formatUsed(
   data: UsageData,
   labels: UsageSummaryLabels,
+  lang?: string,
 ): string | null {
   if (!isNumber(data.used)) {
     return null;
@@ -44,18 +55,19 @@ function formatUsed(
     const usedPercent = (data.used / data.total) * 100;
 
     if (data.unit === "%" && data.total === 100) {
-      return `${labels.used} ${formatValue(data.used, "%")}`;
+      return `${labels.used} ${formatValue(data.used, "%", lang)}`;
     }
 
     return `${labels.used} ${formatNumber(usedPercent)}%`;
   }
 
-  return `${labels.used} ${formatValue(data.used, data.unit)}`;
+  return `${labels.used} ${formatValue(data.used, data.unit, lang)}`;
 }
 
 export function formatUsageDataSummary(
   data: UsageData,
   labels: UsageSummaryLabels,
+  lang?: string,
 ): string {
   const planPrefix = data.planName ? `[${data.planName}] ` : "";
 
@@ -67,9 +79,9 @@ export function formatUsageDataSummary(
     data.extra && !isJsonExtra(data.extra) ? data.extra : null;
 
   const parts = [
-    formatUsed(data, labels),
+    formatUsed(data, labels, lang),
     isNumber(data.remaining)
-      ? `${labels.remaining} ${formatValue(data.remaining, data.unit)}`
+      ? `${labels.remaining} ${formatValue(data.remaining, data.unit, lang)}`
       : null,
     extra,
   ].filter((part): part is string => Boolean(part));

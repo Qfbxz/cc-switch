@@ -61,4 +61,28 @@ describe("formatUsageDataSummary", () => {
       ),
     ).toBe("[LM Studio] No data");
   });
+
+  it("compacts token units with locale units (local_tokens: OpenCode Zen / LM Studio)", () => {
+    expect(
+      formatUsageDataSummary(
+        { planName: "LM Studio", used: 86_420, unit: "tokens" },
+        labels,
+        "zh-CN",
+      ),
+    ).toBe("[LM Studio] Used: 8.6 万 tokens");
+    expect(
+      formatUsageDataSummary(
+        { planName: "OpenCode Zen", used: 156_000_000, unit: "tokens" },
+        labels,
+        "zh-CN",
+      ),
+    ).toBe("[OpenCode Zen] Used: 1.56 亿 tokens");
+    expect(
+      formatUsageDataSummary(
+        { used: 1_500_000, unit: "tokens" },
+        labels,
+        "en-US",
+      ),
+    ).toBe("Used: 1.50M tokens");
+  });
 });

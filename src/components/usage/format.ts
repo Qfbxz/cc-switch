@@ -68,10 +68,30 @@ export function getResolvedLang(i18n: I18nLike): string {
 /**
  * Token 数量的紧凑显示。
  *
- * Why: 中日文用户期待 "万" 量纲；英文用户期待 K/M/B。中文区在大数时改用
- * 国际通用的 M/B（而非 "亿"），与英文显示一致，避免跨语言对比时换算困难。
- * `compactDecimals=2` 用于 Hero 大数副标（更精确），默认 1 位用于卡片副字段。
+ * Why: 中日文用户期待 万/亿 量纲，英文用户期待 K/M/B。各语言按母语量纲
+ * 换算，避免跨语言对比时心算换算。`compactDecimals=2` 用于 Hero 大数副标
+ * （更精确），默认 1 位用于卡片副字段；亿/億 档固定 2 位小数，万/萬 档
+ * 商 ≥ 100 时取整（"321 万"），否则保留小数（"8.6 万"）。
  */
+function formatWanBased(
+  value: number,
+  decimals: 1 | 2,
+  wanUnit: string,
+  yiUnit: string,
+  locale: string,
+): string {
+  if (value >= 1e8) return `${(value / 1e8).toFixed(2)} ${yiUnit}`;
+  if (value >= 1e4) {
+    const quotient = value / 1e4;
+    const mantissa =
+      quotient >= 100
+        ? String(Math.round(quotient))
+        : quotient.toFixed(decimals);
+    return `${mantissa} ${wanUnit}`;
+  }
+  return value.toLocaleString(locale);
+}
+
 export function formatTokensShort(
   value: number,
   lang: string,
@@ -81,16 +101,13 @@ export function formatTokensShort(
   const decimals = compactDecimals;
   const normalizedLang = normalizeLanguageTag(lang);
   if (isTraditionalChineseLanguage(normalizedLang)) {
-    if (value >= 1e8) return `${(value / 1e8).toFixed(2)}B`;
-    if (value >= 1e6) return `${(value / 1e6).toFixed(2)}M`;
-    if (value >= 1e4) return `${(value / 1e4).toFixed(decimals)} 萬`;
-    return value.toLocaleString("zh-TW");
+    return formatWanBased(value, decimals, "萬", "億", "zh-TW");
   }
-  if (normalizedLang.startsWith("zh") || normalizedLang.startsWith("ja")) {
-    if (value >= 1e8) return `${(value / 1e8).toFixed(2)}B`;
-    if (value >= 1e6) return `${(value / 1e6).toFixed(2)}M`;
-    if (value >= 1e4) return `${(value / 1e4).toFixed(decimals)} 万`;
-    return value.toLocaleString();
+  if (normalizedLang.startsWith("zh")) {
+    return formatWanBased(value, decimals, "万", "亿", "zh-CN");
+  }
+  if (normalizedLang.startsWith("ja")) {
+    return formatWanBased(value, decimals, "万", "億", "ja-JP");
   }
   if (value >= 1e9) return `${(value / 1e9).toFixed(2)}B`;
   if (value >= 1e6) return `${(value / 1e6).toFixed(2)}M`;

@@ -6,13 +6,26 @@ describe("ProviderForm Codex catalog helpers", () => {
     expect(
       normalizeCodexCatalogModelsForSave([
         { model: " deepseek-v4-flash ", displayName: " DeepSeek " },
-        { model: "deepseek-v4-flash", displayName: "Duplicate" },
+        // trim 后与首行完全相同 → 去重
+        { model: "deepseek-v4-flash", displayName: "DeepSeek" },
         { model: "", displayName: "Empty" },
         { model: "kimi-k2", contextWindow: "128000 tokens" },
       ]),
     ).toEqual([
       { model: "deepseek-v4-flash", displayName: "DeepSeek" },
       { model: "kimi-k2", contextWindow: 128000 },
+    ]);
+  });
+
+  it("keeps same model with different displayName (multi-slot mapping)", () => {
+    expect(
+      normalizeCodexCatalogModelsForSave([
+        { model: "deepseek-v4-flash", displayName: "GPT-5" },
+        { model: "deepseek-v4-flash", displayName: "GPT-5-Codex" },
+      ]),
+    ).toEqual([
+      { model: "deepseek-v4-flash", displayName: "GPT-5" },
+      { model: "deepseek-v4-flash", displayName: "GPT-5-Codex" },
     ]);
   });
 

@@ -32,6 +32,7 @@ import {
   detectCodingPlanProvider,
 } from "@/config/codingPlanProviders";
 import { formatUsageDataSummary } from "@/utils/usageDisplay";
+import { getResolvedLang } from "@/components/usage/format";
 
 /**
  * 火山引擎账号级 AccessKey 的密钥管理页（IAM）。
@@ -227,7 +228,8 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
   onClose,
   onSave,
 }) => {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const usageLang = getResolvedLang(i18n);
   const queryClient = useQueryClient();
   const { data: settingsData } = useSettingsQuery();
   const [showUsageConfirm, setShowUsageConfirm] = useState(false);
@@ -577,7 +579,7 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
                 remaining: t("usage.remaining"),
                 used: t("usage.used"),
                 noData: t("usage.noData", { defaultValue: "无数据" }),
-              }),
+              }, usageLang),
             )
             .join(", ");
           toast.success(`${t("usageScript.testSuccess")}${summary}`, {
@@ -702,7 +704,7 @@ const UsageScriptModal: React.FC<UsageScriptModalProps> = ({
               remaining: t("usage.remaining"),
               used: t("usage.used"),
               noData: t("usage.noData", { defaultValue: "无数据" }),
-            }),
+            }, usageLang),
           )
           .join(", ");
         toast.success(`${t("usageScript.testSuccess")}${summary}`, {
