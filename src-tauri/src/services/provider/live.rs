@@ -1461,8 +1461,12 @@ pub fn read_live_settings(app_type: AppType) -> Result<Value, AppError> {
 /// `Ok(false)` if skipped (providers already exist for this app).
 pub fn import_default_config(state: &AppState, app_type: AppType) -> Result<bool, AppError> {
     // Additive mode apps (OpenCode, OpenClaw) should use their dedicated
-    // import_xxx_providers_from_live functions, not this generic default config import
-    if app_type.is_additive_mode() {
+    // import_xxx_providers_from_live functions, not this generic default config import.
+    // Kimi 的 config.toml 由用户自己维护，没有可导入为 default 供应商的 live
+    // 配置，同样跳过（Kimi 是切换模式，不能靠 is_additive_mode 拦截）。
+    if app_type.is_additive_mode()
+        || matches!(app_type, AppType::KimiDesktop | AppType::KimiCli)
+    {
         return Ok(false);
     }
 
@@ -1560,13 +1564,14 @@ pub fn import_default_config(state: &AppState, app_type: AppType) -> Result<bool
                 "config": config_obj
             })
         }
-        // OpenCode, OpenClaw and Hermes use additive mode and are handled by early return above
+        // OpenCode, OpenClaw, Hermes (additive) and Kimi (user-maintained
+        // config.toml) are handled by the early return above
         AppType::OpenCode
         | AppType::OpenClaw
         | AppType::Hermes
         | AppType::KimiDesktop
         | AppType::KimiCli => {
-            unreachable!("additive mode apps are handled by early return")
+            unreachable!("apps without generic live import are handled by early return")
         }
     };
 
@@ -1635,7 +1640,10 @@ pub fn should_import_default_config_on_startup(
     state: &AppState,
     app_type: &AppType,
 ) -> Result<bool, AppError> {
-    if app_type.is_additive_mode() {
+    // Kimi 与累加模式应用一样不参与启动自动导入（config.toml 用户自维护）。
+    if app_type.is_additive_mode()
+        || matches!(app_type, AppType::KimiDesktop | AppType::KimiCli)
+    {
         return Ok(false);
     }
 

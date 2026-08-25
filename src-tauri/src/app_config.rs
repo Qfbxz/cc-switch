@@ -19,9 +19,9 @@ pub struct McpApps {
     pub opencode: bool,
     #[serde(default)]
     pub hermes: bool,
-    #[serde(default)]
+    #[serde(default, rename = "kimi-desktop")]
     pub kimi_desktop: bool,
-    #[serde(default)]
+    #[serde(default, rename = "kimi-cli")]
     pub kimi_cli: bool,
 }
 
@@ -116,9 +116,9 @@ pub struct SkillApps {
     pub opencode: bool,
     #[serde(default)]
     pub hermes: bool,
-    #[serde(default)]
+    #[serde(default, rename = "kimi-desktop")]
     pub kimi_desktop: bool,
-    #[serde(default)]
+    #[serde(default, rename = "kimi-cli")]
     pub kimi_cli: bool,
 }
 
@@ -447,16 +447,17 @@ impl AppType {
 
     /// Check if this app uses additive mode
     ///
-    /// - Switch mode (false): Only the current provider is written to live config (Claude, Codex, Gemini)
-    /// - Additive mode (true): All providers are written to live config (OpenCode, OpenClaw, Hermes, Kimi)
+    /// - Switch mode (false): Only the current provider is written to live config (Claude, Codex, Gemini, Kimi)
+    /// - Additive mode (true): All providers are written to live config (OpenCode, OpenClaw, Hermes)
+    ///
+    /// Kimi 是切换模式：live 写入只作用于当前供应商（更新 config.toml 的
+    /// cc-switch type），代理在故障转移关闭时也按"当前供应商"路由。若归为
+    /// 累加模式，get_current_provider 恒返回空、switch 不记录 current，
+    /// 前端"使用中"状态永远不更新。
     pub fn is_additive_mode(&self) -> bool {
         matches!(
             self,
-            AppType::OpenCode
-                | AppType::OpenClaw
-                | AppType::Hermes
-                | AppType::KimiCli
-                | AppType::KimiDesktop
+            AppType::OpenCode | AppType::OpenClaw | AppType::Hermes
         )
     }
 
@@ -1119,10 +1120,11 @@ mod tests {
     }
 
     #[test]
-    fn app_type_kimi_is_additive_mode() {
-        // Kimi CLI 和桌面版都是 additive 模式（所有 provider 写入 config，如 OpenCode）
-        assert!(AppType::KimiCli.is_additive_mode());
-        assert!(AppType::KimiDesktop.is_additive_mode());
+    fn app_type_kimi_is_switch_mode() {
+        // Kimi CLI 和桌面版都是切换模式：live 只写当前供应商（cc-switch type），
+        // 代理故障转移关闭时按当前供应商路由，前端用独占式 启用/使用中 UI。
+        assert!(!AppType::KimiCli.is_additive_mode());
+        assert!(!AppType::KimiDesktop.is_additive_mode());
     }
 
     #[test]

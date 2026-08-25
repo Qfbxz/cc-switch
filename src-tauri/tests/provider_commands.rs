@@ -693,3 +693,72 @@ fn import_refuses_live_config_under_proxy_takeover() {
         "taken-over live import must not create providers"
     );
 }
+
+#[test]
+fn kimi_switch_records_current_provider_and_reports_it() {
+    let _guard = test_mutex().lock().expect("acquire test mutex");
+    reset_test_fs();
+    let home = ensure_test_home();
+
+    // Seed a Kimi CLI config.toml with the cc-switch provider section that
+    // update_cc_switch_type rewrites on switch.
+    let kimi_config = home.join(".kimi-code").join("config.toml");
+    std::fs::create_dir_all(kimi_config.parent().expect("kimi config dir"))
+        .expect("create kimi config dir");
+    std::fs::write(
+        &kimi_config,
+        "[providers.cc-switch]\ntype = \"openai\"\nbase_url = \"https://old.example/v1\"\n",
+    )
+    .expect("seed kimi config");
+
+    let state = create_test_state().expect("create test state");
+
+    for (id, name, wire_api) in [("kimi-a", "Kimi A", "openai"), ("kimi-b", "Kimi B", "anthropic")] {
+        state
+            .db
+            .save_provider(
+                AppType::KimiCli.as_str(),
+                &Provider::with_id(
+                    id.to_string(),
+                    name.to_string(),
+                    json!({ "wire_api": wire_api, "apiKey": "sk-test", "baseUrl": "https://api.example/v1" }),
+                    None,
+                ),
+            )
+            .expect("save kimi provider");
+    }
+
+    // Regression: Kimi was misclassified as additive mode, so current() always
+    // returned "" and switch never recorded the current provider — the UI's
+    // 使用中 badge never moved no matter how many times the user switched.
+    switch_provider_test_hook(&state, AppType::KimiCli, "kimi-b")
+        .expect("switch Kimi CLI provider");
+
+    assert_eq!(
+        ProviderService::current(&state, AppType::KimiCli).expect("read kimi current provider"),
+        "kimi-b",
+        "current() must report the switched provider (frontend 使用中 state)"
+    );
+    assert_eq!(
+        state
+            .db
+            .get_current_provider(AppType::KimiCli.as_str())
+            .expect("read db current provider")
+            .as_deref(),
+        Some("kimi-b")
+    );
+
+    // The live write follows the switched provider's wire protocol.
+    let live = std::fs::read_to_string(&kimi_config).expect("read kimi config after switch");
+    assert!(
+        live.contains("anthropic"),
+        "cc-switch type should follow the switched provider, got: {live}"
+    );
+
+    // Kimi's user-maintained config.toml must not be auto-imported as a
+    // default provider (previously guarded only by the additive classification).
+    assert!(
+        !import_default_config_test_hook(&state, AppType::KimiCli).expect("kimi import"),
+        "kimi live config must not be importable as a default provider"
+    );
+}
